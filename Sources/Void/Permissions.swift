@@ -33,6 +33,10 @@ final class Permissions: ObservableObject {
                 state: notifications == .notDetermined ? .notAsked : (notifications == .denied ? .denied : .granted),
                 pane: "com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")"),
         ]
+        rows.append(Row(id: "screen", name: "Screen bending", purpose: "Optional. Lets the void bend what's behind it. Nothing is saved or sent.",
+                        blocked: "The void still works, without the bending.",
+                        state: ScreenBehind.isAllowed ? .granted : (Profile.defaults.bool(forKey: "screenAsked") ? .denied : .notAsked),
+                        pane: "com.apple.preference.security?Privacy_ScreenCapture"))
         for browser in BrowserTab.installed() {
             let state: State = switch BrowserTab.access(browser.id) {
             case .allowed: .granted
@@ -50,6 +54,9 @@ final class Permissions: ObservableObject {
     func ask(_ row: Row) async {
         switch row.id {
         case "folder": _ = folderState(ask: true)
+        case "screen":
+            Profile.defaults.set(true, forKey: "screenAsked")
+            CGRequestScreenCaptureAccess()
         case "notifications": _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         default:
             let id = row.id
