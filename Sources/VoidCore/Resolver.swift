@@ -35,13 +35,27 @@ struct Resolver: Sendable {
         // A thumbnail that links straight to an image file is a lightbox link to the full-size photo.
         if let link = payload.link, Self.isImageFile(link) { offered.append(OfferedImage(url: link)) }
         do {
-            return try await largest(of: offered, page: payload.page ?? payload.link, title: payload.pageTitle ?? payload.altText)
+            async let title = pageTitle(payload)
+            var found = try await largest(of: offered, page: payload.page ?? payload.link, title: nil)
+            found.title = await title ?? payload.altText
+            return found
         } catch {
             if error is CancellationError || Web.isNetworkLoss(error) { throw error }
             guard let copy = payload.browserCopy, FileManager.default.fileExists(atPath: copy.path) else { throw error }
             return Resolution(media: .local(copy), type: .photo, isOriginal: payload.images.isEmpty,
                               title: payload.pageTitle ?? payload.altText, page: payload.page ?? payload.link)
         }
+    }
+
+    /// The browser usually says which page a photo is on but not what it is called.
+    private func pageTitle(_ payload: DropPayload) async -> String? {
+        if let title = payload.pageTitle { return title }
+        guard let page = payload.page, let opened = try? await web.open(page), let scan = opened.html.map(HTMLScan.init),
+              let title = scan.meta("og:title").first ?? scan.title else { return nil }
+        // Without the user's sign-in some sites answer with a gate instead of the page. Its title says nothing about the photo.
+        let gate = #"\b(log ?in|sign ?(in|up)|just a moment|access denied|attention required|are you a robot|captcha)\b"#
+        let isGate = title.range(of: gate, options: [.regularExpression, .caseInsensitive]) != nil
+        return isGate || title.lowercased() == FileNaming.siteName(page) ? nil : title
     }
 
     /// Measures every address the page offers, plus the likely full-size ones, and keeps the one with the most pixels.

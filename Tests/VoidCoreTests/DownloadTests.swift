@@ -134,6 +134,18 @@ private func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames:
         #expect(files.first?.contains("My Post") == true)
     }
 
+    @Test func photosAreNamedAfterTheirPage() async throws {
+        let site = try await TestSite()
+        site["/p.png"] = .init(type: "image/png", body: picture(50, 50))
+        site["/page"] = .init(body: Data("<title>Dune Study</title>".utf8))
+        site["/gate"] = .init(body: Data("<title>Log in to continue</title>".utf8))
+        let image = [OfferedImage(url: site.base.appending(path: "p.png"))]
+        let named = try await run(DropPayload(images: image, page: site.base.appending(path: "page"), altText: "Alt"))
+        #expect(named.title == "Dune Study")
+        let gated = try await run(DropPayload(images: image, page: site.base.appending(path: "gate"), altText: "Alt"))
+        #expect(gated.title == "Alt")
+    }
+
     @Test func animationsKeepTheirFrames() async throws {
         let site = try await TestSite()
         site["/a.gif"] = .init(type: "image/gif", body: picture(60, 60, .gif, frames: 3))
