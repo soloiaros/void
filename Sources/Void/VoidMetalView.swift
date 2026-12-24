@@ -32,6 +32,7 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
 
     func start() {
         guard isPaused else { return }
+        preferredFramesPerSecond = window?.screen?.maximumFramesPerSecond ?? 60
         lastFrame = CACurrentMediaTime()
         isPaused = false
     }
@@ -78,6 +79,12 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
         guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return buffer.commit() }
         let pixels = SIMD2(Float(drawable.texture.width), Float(drawable.texture.height))
         renderer.draw(scene.uniforms(view: pixels, scale: pixels.x / Float(max(bounds.width, 1)), screen: place), pass, buffer)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["VOID_TIMING"] != nil {
+            let shadow = scene.shadow, lens = scene.hasScreen
+            buffer.addCompletedHandler { print(String(format: "%.3f %.2f %.1f %d", now, ($0.gpuEndTime - $0.gpuStartTime) * 1000, shadow, lens ? 1 : 0)) }
+        }
+        #endif
         buffer.present(drawable)
         buffer.commit()
     }
