@@ -1,0 +1,73 @@
+import Combine
+import Foundation
+
+public enum VoidSize: String, CaseIterable, Codable, Sendable {
+    case small, medium, large
+}
+
+/// Where the void sits, as a share of the free space on whichever display it is shown on.
+/// (0, 0) is the bottom-left corner and (1, 1) the top-right, so it always lands on screen.
+public struct VoidAnchor: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = min(max(x, 0), 1)
+        self.y = min(max(y, 0), 1)
+    }
+
+    public static let bottomRight = VoidAnchor(x: 1, y: 0)
+
+    /// Moves to the nearest edge, and into the corner when close to one.
+    public func snapped(width: Double, height: Double) -> VoidAnchor {
+        let distances = [x * width, (1 - x) * width, y * height, (1 - y) * height]
+        let nearest = distances.indices.min { distances[$0] < distances[$1] }!
+        func corner(_ value: Double) -> Double { value < 0.12 ? 0 : (value > 0.88 ? 1 : value) }
+        switch nearest {
+        case 0: return VoidAnchor(x: 0, y: corner(y))
+        case 1: return VoidAnchor(x: 1, y: corner(y))
+        case 2: return VoidAnchor(x: corner(x), y: 0)
+        default: return VoidAnchor(x: corner(x), y: 1)
+        }
+    }
+}
+
+/// Where Void keeps its data. A named profile keeps test runs apart from the real settings and history.
+public enum Profile {
+    public static let name = ProcessInfo.processInfo.environment["VOID_PROFILE"]
+
+    public static var defaults: UserDefaults {
+        name.flatMap { UserDefaults(suiteName: "app.void.mac.\($0)") } ?? .standard
+    }
+
+    public static var supportFolder: URL {
+        URL.applicationSupportDirectory.appendingPathComponent(name.map { "Void-\($0)" } ?? "Void", isDirectory: true)
+    }
+}
+
+@MainActor
+public final class Settings: ObservableObject {
+    private let defaults: UserDefaults
+
+    @Published public var folder: URL { didSet { defaults.set(folder.path, forKey: "downloadFolder") } }
+    @Published public var anchor: VoidAnchor { didSet { defaults.set([anchor.x, anchor.y], forKey: "voidAnchor") } }
+    @Published public var size: VoidSize { didSet { defaults.set(size.rawValue, forKey: "voidSize") } }
+    @Published public var isPaused: Bool { didSet { defaults.set(isPaused, forKey: "paused") } }
+    @Published public var playsSound: Bool { didSet { defaults.set(playsSound, forKey: "dropSound") } }
+    @Published public var notifies: Bool { didSet { defaults.set(notifies, forKey: "notifications") } }
+    @Published public var welcomeSeen: Bool { didSet { defaults.set(welcomeSeen, forKey: "welcomeSeen") } }
+
+    public static let defaultFolder = URL.downloadsDirectory.appendingPathComponent("Void", isDirectory: true)
+
+    public init(defaults: UserDefaults = Profile.defaults) {
+        self.defaults = defaults
+        folder = defaults.string(forKey: "downloadFolder").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? Self.defaultFolder
+        let saved = defaults.array(forKey: "voidAnchor") as? [Double] ?? []
+        anchor = saved.count == 2 ? VoidAnchor(x: saved[0], y: saved[1]) : .bottomRight
+        size = defaults.string(forKey: "voidSize").flatMap(VoidSize.init) ?? .medium
+        isPaused = defaults.bool(forKey: "paused")
+        playsSound = defaults.object(forKey: "dropSound") as? Bool ?? true
+        notifies = defaults.object(forKey: "notifications") as? Bool ?? true
+        welcomeSeen = defaults.bool(forKey: "welcomeSeen")
+    }
+}
