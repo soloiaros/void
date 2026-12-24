@@ -108,7 +108,7 @@ static float streaks(float angle, float radius, float time) {
 // Returns the light, and in w how much of what lies behind still gets through.
 static float4 disk(float2 d, float time) {
     if (dot(d, d) > 17.0) { return float4(0.0, 0.0, 0.0, 1.0); }
-    const float roll = 0.42, tilt = 1.23;
+    const float roll = 0.42, tilt = 1.20;
     float3 normal = float3(-sin(roll) * sin(tilt), cos(roll) * sin(tilt), cos(tilt));
     float3 along = float3(cos(roll), sin(roll), 0.0);
     float3 across = cross(normal, along);
@@ -119,6 +119,7 @@ static float4 disk(float2 d, float time) {
     float side = dot(x, normal);
     float3 light = float3(0.0);
     float through = 1.0;
+    int crossings = 0;
 
     for (int i = 0; i < 72; i++) {
         float rr = dot(x, x), r = sqrt(rr);
@@ -130,9 +131,11 @@ static float4 disk(float2 d, float time) {
         v += 0.5 * dt * pull * next / (nn * nn * sqrt(nn));
         float now = dot(next, normal);
         if (side * now < 0.0) {
+            // Light that has circled more than this is lost in the ring, and would only sparkle.
+            if (++crossings > 2) { break; }
             float3 hit = mix(x, next, side / (side - now));
             float radius = length(hit);
-            float body = smoothstep(2.5, 4.3, radius) * (1.0 - smoothstep(5.0, 10.2, radius)) * pow(4.3 / radius, 1.6);
+            float body = smoothstep(2.5, 3.7, radius) * (1.0 - smoothstep(3.6, 7.8, radius)) * min(pow(3.9 / radius, 1.7), 1.2);
             if (body > 0.001) {
                 float angle = atan2(dot(hit, across), dot(hit, along));
                 float texture = streaks(angle, radius, time);
@@ -143,7 +146,9 @@ static float4 disk(float2 d, float time) {
                 float3 tint = mix(float3(1.0, 0.66, 0.44), float3(1.0, 0.93, 0.86), smoothstep(0.45, 0.85, shift));
                 tint = mix(tint, float3(0.90, 0.94, 1.0), smoothstep(0.9, 1.25, shift));
                 float dense = body * (0.45 + 1.1 * texture);
-                light += through * tint * dense * 1.75 * pow(shift, 5.2);
+                // The far side is dimmed a little more, which gathers the glare into one hot spot low on the near side.
+                float near = mix(0.16, 1.0, smoothstep(-2.6, 0.9, hit.z));
+                light += through * tint * dense * near * (0.10 * shift + 1.9 * pow(shift, 9.0));
                 through *= 1.0 - min(0.42 * dense, 0.8);
             }
         }
@@ -186,7 +191,7 @@ fragment float4 voidFragment(float4 position [[position]], constant Uniforms &u 
     base *= 1.0 - smoothstep(edge * 0.985, edge, r) * u.hasScreen;
 
     // Light has a harder time getting out the closer it passes. This is what makes the hole read on a white page.
-    float open = mix(0.16, 1.0, smoothstep(0.95, EINSTEIN, r));
+    float open = mix(0.22, 1.0, smoothstep(0.95, EINSTEIN, r));
     float pixel = 1.0 / u.shadow;
     float shadow = 1.0 - smoothstep(1.0 - pixel, 1.0 + pixel, r);
     float keep = mix(1.0, open, min(u.gas + 0.4, 1.0)) * (1.0 - shadow);
@@ -202,14 +207,15 @@ fragment float4 voidFragment(float4 position [[position]], constant Uniforms &u 
     color *= gas.w;
     alpha = 1.0 - (1.0 - alpha) * gas.w;
 
-    float3 warm = float3(1.0, 0.92, 0.80);
+    float3 warm = float3(1.0, 0.90, 0.75);
     float off = (r - RING) / 0.098;
     off *= off;
     float share = ringShare(d, u);
-    float3 light = gas.rgb + warm * exp(-off * off) * 4.4 * share * (1.0 + 0.6 * u.flash);
+    float3 light = gas.rgb + warm * exp(-off * off) * 4.0 * share * (1.0 + 0.6 * u.flash);
     // Haze close in, and a flare when something goes down.
-    float haze = 0.15 * u.gas * (1.0 - smoothstep(1.1, 2.6, r)) + (0.16 + 0.9 * u.flash) * exp(-abs(r - RING) / 0.22);
-    light += float3(1.0, 0.84, 0.68) * haze * share * (1.0 - shadow);
+    float side = 0.5 - 0.5 * dot(d / max(r, 0.01), float2(0.914, -0.407)); // 1 on the side coming towards us
+    float haze = (0.17 + 0.40 * side * side) * u.gas * (1.0 - smoothstep(1.15, 2.6, r)) + (0.16 + 0.9 * u.flash) * exp(-abs(r - RING) / 0.22);
+    light += float3(1.0, 0.89, 0.77) * haze * share * (1.0 - shadow);
 
     // Light adds up like exposure on film: strong light goes white instead of clipping.
     float3 glow = 1.0 - exp(-light);
