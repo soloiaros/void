@@ -115,11 +115,11 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         let suite = "void-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = Settings(defaults: defaults)
+        let settings = VoidSettings(defaults: defaults)
         #expect(settings.anchor == .bottomRight && settings.size == .medium && !settings.isPaused)
         settings.anchor = VoidAnchor(x: 0.05, y: 0.9).snapped(width: 1400, height: 800)
         settings.size = .large
-        let reopened = Settings(defaults: defaults)
+        let reopened = VoidSettings(defaults: defaults)
         #expect(reopened.anchor == VoidAnchor(x: 0, y: 1) && reopened.size == .large)
         #expect(VoidAnchor(x: 0.5, y: 0.1).snapped(width: 1400, height: 800) == VoidAnchor(x: 0.5, y: 0))
     }

@@ -10,7 +10,7 @@ struct DropdownActions {
 }
 
 struct DropdownView: View {
-    @ObservedObject var settings: Settings
+    @ObservedObject var settings: VoidSettings
     @ObservedObject var downloads: DownloadManager
     let actions: DropdownActions
     @State private var showsAll = false

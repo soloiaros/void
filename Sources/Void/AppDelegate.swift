@@ -7,7 +7,7 @@ import VoidCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNotificationCenterDelegate {
-    private let settings = Settings()
+    private let settings = VoidSettings()
     private lazy var downloads = DownloadManager { [settings] in settings.folder }
     private lazy var theVoid = VoidController(settings: settings, downloads: downloads)
     private lazy var permissions = Permissions(settings: settings)

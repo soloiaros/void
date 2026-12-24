@@ -5,7 +5,7 @@ import VoidCore
 /// Owns the floating void: when it shows, where it sits, and what it does with a drop.
 @MainActor
 final class VoidController {
-    private let settings: Settings
+    private let settings: VoidSettings
     private let downloads: DownloadManager
     private let model = VoidModel()
     private let panel: VoidPanel
@@ -18,7 +18,7 @@ final class VoidController {
     private var isInviting = false
     private var showing = 0 // changes on every new state, so a late timer can tell it is out of date
 
-    init(settings: Settings, downloads: DownloadManager) {
+    init(settings: VoidSettings, downloads: DownloadManager) {
         self.settings = settings
         self.downloads = downloads
         canvas = VoidCanvas(model: model)

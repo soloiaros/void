@@ -46,7 +46,7 @@ public enum Profile {
 }
 
 @MainActor
-public final class Settings: ObservableObject {
+public final class VoidSettings: ObservableObject {
     private let defaults: UserDefaults
 
     @Published public var folder: URL { didSet { defaults.set(folder.path, forKey: "downloadFolder") } }

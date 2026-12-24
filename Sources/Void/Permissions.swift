@@ -18,9 +18,9 @@ final class Permissions: ObservableObject {
     }
 
     @Published private(set) var rows: [Row] = []
-    private let settings: Settings
+    private let settings: VoidSettings
 
-    init(settings: Settings) { self.settings = settings }
+    init(settings: VoidSettings) { self.settings = settings }
 
     func refresh() async {
         let notifications = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
