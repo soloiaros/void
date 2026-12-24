@@ -34,7 +34,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
                 do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() } catch { NSLog("Void: login item: \(error)") }
                 return SMAppService.mainApp.status == .enabled
             },
-            launchesAtLogin: { SMAppService.mainApp.status == .enabled })))
+            launchesAtLogin: { SMAppService.mainApp.status == .enabled },
+            bendsScreen: { ScreenBehind.isAllowed },
+            allowBending: { [weak self] in self?.allowBending() })))
 
         drags.onBegin = { [weak self] screen, app in self?.theVoid.dragBegan(on: screen, from: app) }
         drags.onEnd = { [weak self] in self?.theVoid.dragEnded() }
@@ -121,6 +123,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     private func showPermissions() {
         popover.performClose(nil)
         present("permissions", title: "Void Permissions", PermissionsView(permissions: permissions).padding(24).frame(width: 480))
+    }
+
+    private func allowBending() {
+        popover.performClose(nil)
+        permissions.allowBending()
     }
 
     private func present(_ key: String, title: String, _ view: some View) {

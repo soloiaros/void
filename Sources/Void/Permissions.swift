@@ -33,10 +33,10 @@ final class Permissions: ObservableObject {
                 state: notifications == .notDetermined ? .notAsked : (notifications == .denied ? .denied : .granted),
                 pane: "com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")"),
         ]
-        rows.append(Row(id: "screen", name: "Screen Recording", purpose: "Lets the void bend the screen behind it. Used only while it is open. Nothing is saved or sent.",
+        rows.insert(Row(id: "screen", name: "Screen Recording", purpose: "Lets the void bend the screen behind it. Used only while it is open. Nothing is saved or sent.",
                         blocked: "The void still saves things, but can't bend what's behind it.",
                         state: ScreenBehind.isAllowed ? .granted : (Profile.defaults.bool(forKey: "screenAsked") ? .denied : .notAsked),
-                        pane: "com.apple.preference.security?Privacy_ScreenCapture"))
+                        pane: "com.apple.preference.security?Privacy_ScreenCapture"), at: 0)
         for browser in BrowserTab.installed() {
             let state: State = switch BrowserTab.access(browser.id) {
             case .allowed: .granted
@@ -55,14 +55,23 @@ final class Permissions: ObservableObject {
         switch row.id {
         case "folder": _ = folderState(ask: true)
         case "screen":
-            Profile.defaults.set(true, forKey: "screenAsked")
-            CGRequestScreenCaptureAccess()
+            allowBending()
         case "notifications": _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         default:
             let id = row.id
             _ = await Task.detached { BrowserTab.access(id, ask: true) }.value
         }
         await refresh()
+    }
+
+    /// macOS shows its own question once. After that, the switch is in System Settings.
+    func allowBending() {
+        if Profile.defaults.bool(forKey: "screenAsked") {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
+        } else {
+            Profile.defaults.set(true, forKey: "screenAsked")
+            CGRequestScreenCaptureAccess()
+        }
     }
 
     func openSettings(_ row: Row) {

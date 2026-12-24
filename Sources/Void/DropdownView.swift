@@ -7,6 +7,8 @@ struct DropdownActions {
     var showPermissions: () -> Void
     var setLaunchAtLogin: (Bool) -> Bool
     var launchesAtLogin: () -> Bool
+    var bendsScreen: () -> Bool
+    var allowBending: () -> Void
 }
 
 struct DropdownView: View {
@@ -15,9 +17,11 @@ struct DropdownView: View {
     let actions: DropdownActions
     @State private var showsAll = false
     @State private var launchesAtLogin = false
+    @State private var bendsScreen = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if !bendsScreen { bendingOffer.padding(.bottom, 12) }
             recent
             Divider().padding(.vertical, 10)
             VStack(alignment: .leading, spacing: 12) {
@@ -51,7 +55,25 @@ struct DropdownView: View {
         }
         .padding(14)
         .frame(width: 340)
-        .onAppear { launchesAtLogin = actions.launchesAtLogin() }
+        .onAppear {
+            launchesAtLogin = actions.launchesAtLogin()
+            bendsScreen = actions.bendsScreen()
+        }
+    }
+
+    /// Without this permission the void is only a hole; bending the screen is most of what makes it one.
+    private var bendingOffer: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Let the void bend your screen").fontWeight(.medium)
+                Text("Needs Screen Recording. Used only while the void is open. Nothing is saved or sent.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button("Allow", action: actions.allowBending).buttonStyle(.borderedProminent)
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
     }
 
     private var recent: some View {
