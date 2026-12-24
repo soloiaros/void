@@ -1,8 +1,11 @@
 #!/bin/bash
 # Builds build/Void.app.
-# Signs for this Mac only by default. Set SIGN_IDENTITY to a "Developer ID Application" certificate to sign for other Macs.
+# Signs with the certificate whose fingerprint is in .signing-identity, so macOS keeps Void's permissions from one build to the next.
+# SIGN_IDENTITY overrides it. With neither, the app is signed ad hoc and every rebuild has to be allowed again.
+# Giving the app to other Macs takes a "Developer ID Application" certificate.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+identity="${SIGN_IDENTITY:-$(cat .signing-identity 2>/dev/null || true)}"
 swift build -c release --product Void
 app="build/Void.app"
 rm -rf "$app"
@@ -20,6 +23,6 @@ done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Void.icns"
 rm -rf "$icons"
 
-codesign --force --options runtime --entitlements Support/Void.entitlements --sign "${SIGN_IDENTITY:--}" "$app"
+codesign --force --options runtime --entitlements Support/Void.entitlements --sign "${identity:--}" "$app"
 codesign --verify --strict "$app"
-echo "Built $app"
+echo "Built $app, signed ${identity:-ad hoc}"

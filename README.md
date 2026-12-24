@@ -15,9 +15,9 @@ Videos need `yt-dlp` and `ffmpeg`. Void finds them if Homebrew installed them:
 
 The void bends whatever is behind it, so it has to see the screen. Without Screen Recording it is only a flat black hole; everything else still works. The picture is used only while the void is open, and is never saved or sent.
 
-By default the app is signed ad hoc, so macOS asks again after every rebuild. To keep the permission, sign with a certificate from your keychain:
+macOS ties that permission to the app's signature. The build signs with the certificate whose fingerprint is in `.signing-identity`, so the permission survives rebuilds. Without that file the app is signed ad hoc and has to be allowed again after every build. `security find-identity -v -p codesigning` lists your certificates and their fingerprints; put the new one in the file when a certificate is renewed.
 
-    SIGN_IDENTITY="<certificate name>" scripts/build-app.sh
+Anyone who has the signed app can read the certificate's name, which includes an email address. To give Void to other people, sign with a Developer ID certificate instead.
 
 ## Where things are
 
