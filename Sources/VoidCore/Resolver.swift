@@ -89,6 +89,13 @@ struct Resolver: Sendable {
     // MARK: Pages, links and tabs
 
     private func page(_ link: URL, folder: URL) async throws -> Resolution {
+        if Self.isImageFile(link) {
+            // Not every address ending in .jpg is a picture (some are pages about one), so a miss here is not final.
+            do { return try await largest(of: [OfferedImage(url: link)], page: nil, title: nil) } catch {
+                if error is CancellationError || Web.isNetworkLoss(error) { throw error }
+            }
+        }
+
         let opened: Result<Web.Page, Error>
         // The engine takes a few seconds to answer, so it starts while the page itself is loading.
         let probe = Task { [engine] () throws -> VideoEngine.Info in
@@ -127,7 +134,7 @@ struct Resolver: Sendable {
         if engineFailure?.kind == .protected { throw DownloadFailure.protected }
 
         guard let scan else {
-            if let engineFailure, engineFailure.kind != .noMedia, engineFailure.kind != .missingEngine { throw engineFailure }
+            if let engineFailure, [.signInRequired, .network].contains(engineFailure.kind) { throw engineFailure }
             if case .failure(let error) = opened { throw error }
             throw DownloadFailure.noMedia
         }
