@@ -1,0 +1,293 @@
+import Combine
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// The queue and the history. Three downloads run at once; the rest wait in the order they were dropped.
+@MainActor
+public final class DownloadManager: ObservableObject {
+    public static let maxRunning = 3
+    public static let historyLimit = 100
+
+    /// Newest first.
+    @Published public private(set) var records: [DownloadRecord] = []
+    /// 0...1 for running downloads. Missing while the original is still being looked for.
+    @Published public private(set) var progress: [UUID: Double] = [:]
+
+    public var onFinish: ((DownloadRecord) -> Void)?
+
+    private let folder: () -> URL
+    private let historyFile: URL
+    private let web = Web()
+    private var waiting: [UUID] = []
+    private var running: [UUID: Task<Void, Never>] = [:]
+
+    public init(supportFolder: URL = Profile.supportFolder, folder: @escaping () -> URL) {
+        self.folder = folder
+        historyFile = supportFolder.appendingPathComponent("history.json")
+        load()
+    }
+
+    public var activeCount: Int { records.count { $0.status.isActive } }
+
+    /// Average over everything queued or running, for the menu bar icon.
+    public var overallProgress: Double? {
+        let active = records.filter { $0.status.isActive }
+        guard !active.isEmpty else { return nil }
+        return active.reduce(0) { $0 + (progress[$1.id] ?? 0) } / Double(active.count)
+    }
+
+    // MARK: Actions
+
+    @discardableResult
+    public func add(_ payload: DropPayload) -> UUID {
+        let record = DownloadRecord(payload: payload)
+        records.insert(record, at: 0)
+        waiting.append(record.id)
+        trim()
+        save()
+        startNext()
+        return record.id
+    }
+
+    public func cancel(_ id: UUID) {
+        if let index = waiting.firstIndex(of: id) {
+            waiting.remove(at: index)
+            finish(id) { $0.status = .cancelled }
+        } else {
+            // The running task has the last word: if the file landed first, the entry ends as done.
+            running[id]?.cancel()
+        }
+    }
+
+    public func cancelAll() { records.filter { $0.status.isActive }.forEach { cancel($0.id) } }
+
+    public func retry(_ id: UUID) {
+        guard let record = record(id), record.canRetry else { return }
+        update(id) {
+            $0.status = .queued
+            $0.failureKind = nil
+            $0.failureReason = nil
+        }
+        waiting.append(id)
+        save()
+        startNext()
+    }
+
+    /// Removes the entry only; the downloaded file stays where it is.
+    public func remove(_ id: UUID) {
+        cancel(id)
+        records.removeAll { $0.id == id }
+        save()
+    }
+
+    public func clearHistory() {
+        records.removeAll { !$0.status.isActive }
+        save()
+    }
+
+    public func record(_ id: UUID) -> DownloadRecord? { records.first { $0.id == id } }
+
+    // MARK: Running
+
+    private func startNext() {
+        while running.count < Self.maxRunning, !waiting.isEmpty {
+            let id = waiting.removeFirst()
+            guard let record = record(id) else { continue }
+            update(id) { $0.status = .downloading }
+            let job = DownloadJob(web: web, engine: VideoEngine.locate(), payload: record.payload, destination: folder(), date: record.createdAt)
+            running[id] = Task { [weak self] in
+                let result = await job.run { value in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.running[id] != nil else { return }
+                        self.progress[id] = max(value, self.progress[id] ?? 0)
+                    }
+                }
+                self?.settle(id, result)
+            }
+        }
+    }
+
+    private func settle(_ id: UUID, _ result: Result<DownloadJob.Output, Error>) {
+        running[id] = nil
+        progress[id] = nil
+        switch result {
+        case .success(let output):
+            finish(id) {
+                $0.status = .done
+                $0.site = output.site
+                $0.title = output.title
+                $0.mediaURL = output.mediaURL
+                $0.mediaType = output.type
+                $0.filePath = output.file.path
+                $0.fileSize = output.size
+                $0.width = output.width
+                $0.height = output.height
+                $0.isOriginal = output.isOriginal
+            }
+        case .failure(let error) where error is CancellationError || (error as? URLError)?.code == .cancelled:
+            finish(id) { $0.status = .cancelled }
+        case .failure(let error):
+            let failure = DownloadJob.describe(error)
+            finish(id) {
+                $0.status = .failed
+                $0.failureKind = failure.kind
+                $0.failureReason = failure.message
+            }
+        }
+        startNext()
+    }
+
+    private func finish(_ id: UUID, _ change: (inout DownloadRecord) -> Void) {
+        update(id, change)
+        trim()
+        save()
+        if let record = record(id) { onFinish?(record) }
+    }
+
+    private func update(_ id: UUID, _ change: (inout DownloadRecord) -> Void) {
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        change(&records[index])
+    }
+
+    // MARK: History file
+
+    private func trim() {
+        while records.count > Self.historyLimit, let last = records.lastIndex(where: { !$0.status.isActive }) {
+            records.remove(at: last)
+        }
+    }
+
+    private func load() {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let data = try? Data(contentsOf: historyFile), var saved = try? decoder.decode([DownloadRecord].self, from: data) else { return }
+        for index in saved.indices where saved[index].status.isActive {
+            saved[index].status = .failed
+            saved[index].failureKind = .interrupted
+            saved[index].failureReason = "Void quit before this finished"
+        }
+        records = saved
+    }
+
+    private func save() {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(records) else { return }
+        try? FileManager.default.createDirectory(at: historyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: historyFile, options: .atomic)
+    }
+}
+
+/// One download from drop to finished file. Everything is staged outside the download folder,
+/// so a cancelled or failed download can never leave a partial file there.
+struct DownloadJob: Sendable {
+    struct Output: Sendable {
+        let file: URL
+        let site: String
+        let title: String
+        let mediaURL: URL?
+        let type: MediaType
+        let size: Int64
+        let width: Int?
+        let height: Int?
+        let isOriginal: Bool
+    }
+
+    let web: Web
+    let engine: VideoEngine?
+    let payload: DropPayload
+    let destination: URL
+    let date: Date
+    var retryDelays: [Duration] = [.seconds(2), .seconds(4), .seconds(8)]
+
+    func run(progress: @escaping @Sendable (Double) -> Void) async -> Result<Output, Error> {
+        var delays = retryDelays[...]
+        while true {
+            do {
+                return .success(try await attempt(progress))
+            } catch {
+                guard !Task.isCancelled else { return .failure(CancellationError()) }
+                guard Web.isNetworkLoss(error), let delay = delays.popFirst() else { return .failure(error) }
+                do { try await Task.sleep(for: delay) } catch { return .failure(error) }
+            }
+        }
+    }
+
+    private func attempt(_ progress: @escaping @Sendable (Double) -> Void) async throws -> Output {
+        let files = FileManager.default
+        do { try files.createDirectory(at: destination, withIntermediateDirectories: true) } catch {
+            throw DownloadFailure(.disk, "Void can't write to the download folder")
+        }
+        let staging = try (try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true))
+            ?? { let url = files.temporaryDirectory.appendingPathComponent("Void-\(UUID().uuidString)")
+                 try files.createDirectory(at: url, withIntermediateDirectories: true); return url }()
+        defer { try? files.removeItem(at: staging) }
+
+        let found = try await Resolver(web: web, engine: engine).resolve(payload, folder: staging)
+        var staged = staging.appendingPathComponent("media")
+        var mime = ""
+        var mediaURL: URL?
+        switch found.media {
+        case .image(let url), .file(let url):
+            mediaURL = url
+            mime = try await web.download(url, referer: found.page, to: staged, progress: progress)
+        case .stream(let info):
+            guard let engine else { throw DownloadFailure.missingEngine }
+            staged = try await engine.download(info, folder: staging, progress: progress)
+            mediaURL = found.page
+        case .local(let url):
+            try files.copyItem(at: url, to: staged)
+        }
+
+        let details = try inspect(staged, found: found, mime: mime, mediaURL: mediaURL)
+        let page = payload.page ?? found.page ?? payload.sourceURL
+        let site = page.map(FileNaming.siteName) ?? "web"
+        let title = [payload.isPhoto ? payload.pageTitle : nil, found.title, payload.pageTitle, payload.altText,
+                     mediaURL?.deletingPathExtension().lastPathComponent].compactMap { $0 }.first { !FileNaming.clean($0).isEmpty }
+            ?? details.type.rawValue
+
+        try Task.checkCancellation()
+        let base = FileNaming.baseName(site: site, title: title, date: date)
+        let file = try place(staged, base: base, ext: details.ext)
+        let size = (try? files.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
+        return Output(file: file, site: site, title: title, mediaURL: mediaURL, type: details.type, size: size,
+                      width: details.width ?? found.width, height: details.height ?? found.height, isOriginal: found.isOriginal)
+    }
+
+    /// Two downloads can pick the same free name at the same moment; the move fails for the second, which then tries the next.
+    private func place(_ staged: URL, base: String, ext: String) throws -> URL {
+        for _ in 0..<20 {
+            let target = FileNaming.freeURL(in: destination, base: base, ext: ext)
+            do {
+                try FileManager.default.moveItem(at: staged, to: target)
+                return target
+            } catch CocoaError.fileWriteFileExists { continue }
+        }
+        throw DownloadFailure(.disk, "Void can't write to the download folder")
+    }
+
+    private func inspect(_ file: URL, found: Resolver.Resolution, mime: String, mediaURL: URL?) throws
+        -> (type: MediaType, ext: String, width: Int?, height: Int?) {
+        if found.type == .video {
+            if !file.pathExtension.isEmpty { return (.video, file.pathExtension, nil, nil) }
+            guard !mime.contains("html") else { throw DownloadFailure.noMedia }
+            let ext = UTType(mimeType: mime)?.preferredFilenameExtension ?? mediaURL?.pathExtension ?? "mp4"
+            return (.video, ext, nil, nil)
+        }
+        if mime.contains("svg") { return (.photo, "svg", nil, nil) }
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let size = Web.pixelSize(source) else { throw DownloadFailure.noMedia }
+        let type = (CGImageSourceGetType(source) as String?).flatMap { UTType($0) }
+        let ext = type == .jpeg ? "jpg" : (type?.preferredFilenameExtension ?? "jpg")
+        return (CGImageSourceGetCount(source) > 1 && type != .heic ? .animation : .photo, ext, size.width, size.height)
+    }
+
+    static func describe(_ error: Error) -> DownloadFailure {
+        if let failure = error as? DownloadFailure { return failure }
+        if Web.isNetworkLoss(error) { return DownloadFailure(.network, "The network connection was lost") }
+        if let error = error as? CocoaError {
+            return DownloadFailure(.disk, error.code == .fileWriteOutOfSpace ? "The disk is full" : "Void can't write to the download folder")
+        }
+        return DownloadFailure(.site, "The site did not allow the download")
+    }
+}
