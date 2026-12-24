@@ -1,0 +1,119 @@
+import Foundation
+
+public enum MediaType: String, Codable, Sendable {
+    case photo, animation, video
+}
+
+public enum DownloadStatus: String, Codable, Sendable {
+    case queued, downloading, done, failed, cancelled
+
+    public var isActive: Bool { self == .queued || self == .downloading }
+}
+
+public enum FailureKind: String, Codable, Sendable {
+    case protected, signInRequired, noMedia, network, missingEngine, disk, interrupted, site
+}
+
+/// A failure the user can read. `message` is shown on the void and in the history.
+public struct DownloadFailure: Error, Equatable, Sendable {
+    public let kind: FailureKind
+    public let message: String
+
+    public init(_ kind: FailureKind, _ message: String) {
+        self.kind = kind
+        self.message = message
+    }
+
+    public static let protected = DownloadFailure(.protected, "Protected media, can't be saved")
+    public static let signIn = DownloadFailure(.signInRequired, "This site needs you to sign in")
+    public static let noMedia = DownloadFailure(.noMedia, "No photo or video found there")
+    public static let missingEngine = DownloadFailure(.missingEngine, "Streaming video needs yt-dlp and ffmpeg")
+}
+
+/// One image address the page offered, with the width it claimed (from `srcset`), if any.
+public struct OfferedImage: Codable, Equatable, Sendable {
+    public var url: URL
+    public var declaredWidth: Int?
+
+    public init(url: URL, declaredWidth: Int? = nil) {
+        self.url = url
+        self.declaredWidth = declaredWidth
+    }
+}
+
+/// What the user dropped, reduced to addresses. Saved with the history entry so Retry can start over from it.
+public struct DropPayload: Codable, Equatable, Sendable {
+    public var images: [OfferedImage]
+    /// The dropped link, tab or address, or the link wrapped around a dropped photo.
+    public var link: URL?
+    /// The page the drag came from, when known.
+    public var page: URL?
+    public var pageTitle: String?
+    public var altText: String?
+    /// The browser's own copy of a dropped photo. Used only when no address can be downloaded.
+    public var browserCopy: URL?
+
+    public init(images: [OfferedImage] = [], link: URL? = nil, page: URL? = nil,
+                pageTitle: String? = nil, altText: String? = nil, browserCopy: URL? = nil) {
+        self.images = images
+        self.link = link
+        self.page = page
+        self.pageTitle = pageTitle
+        self.altText = altText
+        self.browserCopy = browserCopy
+    }
+
+    public var isEmpty: Bool { images.isEmpty && link == nil && browserCopy == nil }
+
+    /// A thumbnail that links to a video page stands for that video, not for the thumbnail image.
+    public var isPhoto: Bool {
+        guard !images.isEmpty || browserCopy != nil else { return false }
+        if let link, VideoPages.matches(link) { return false }
+        return true
+    }
+
+    public var sourceURL: URL? {
+        isPhoto ? (page ?? link ?? images.first?.url) : (link ?? page ?? images.first?.url)
+    }
+}
+
+public struct DownloadRecord: Codable, Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public var payload: DropPayload
+    public var site: String
+    public var title: String
+    public var mediaURL: URL?
+    public var mediaType: MediaType?
+    public var filePath: String?
+    public var fileSize: Int64?
+    public var width: Int?
+    public var height: Int?
+    public var isOriginal: Bool
+    public var status: DownloadStatus
+    public var failureKind: FailureKind?
+    public var failureReason: String?
+    public var createdAt: Date
+
+    public init(id: UUID = UUID(), payload: DropPayload, createdAt: Date = Date()) {
+        self.id = id
+        self.payload = payload
+        self.site = payload.sourceURL.map(FileNaming.siteName) ?? "web"
+        self.title = payload.pageTitle ?? payload.altText ?? payload.sourceURL?.absoluteString ?? "Dropped item"
+        self.isOriginal = true
+        self.status = .queued
+        self.createdAt = createdAt
+    }
+
+    public var fileURL: URL? { filePath.map { URL(fileURLWithPath: $0) } }
+    public var fileExists: Bool { filePath.map { FileManager.default.fileExists(atPath: $0) } ?? false }
+    public var displayName: String { fileURL?.lastPathComponent ?? title }
+
+    /// Protected media fails the same way every time, so Retry is not offered for it.
+    public var canRetry: Bool {
+        switch status {
+        case .cancelled: return payload.sourceURL != nil
+        case .failed: return failureKind != .protected && payload.sourceURL != nil
+        default: return false
+        }
+    }
+}
