@@ -39,9 +39,8 @@ final class VoidController {
 
     func dragEnded() {
         guard isInviting else { return }
-        // Released over the void: a drop is on its way, and `dropSessionEnded` follows it however slow the browser is.
-        let isOverVoid = panel.frame.contains(NSEvent.mouseLocation)
-        after(isOverVoid ? 5 : 0.3) { [weak self] in self?.dropSessionEnded() }
+        // Released within the void's pull: a drop is on its way, and `dropSessionEnded` follows it however slow the browser is.
+        after(canvas.isPointerInReach ? 5 : 0.3) { [weak self] in self?.dropSessionEnded() }
     }
 
     /// The drag is over for good. If it ended in a drop, `accept` has already moved things on.
@@ -51,17 +50,12 @@ final class VoidController {
         settleDown()
     }
 
-    func hover(_ isOver: Bool) {
-        guard isInviting else { return }
-        show(isOver ? .hovering : .inviting)
-    }
-
     func accept(_ info: NSDraggingInfo) -> Bool {
         var payload = DropReader.read(info.draggingPasteboard)
         let promises = info.draggingPasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
         guard !payload.isEmpty || !promises.isEmpty else { return false }
         isInviting = false
-        gulp()
+        gulp(canvas.dragged(info, isPhoto: payload.isPhoto || payload.isEmpty))
 
         // Only photos can be missing the page they came from; a link or tab already is the page.
         let isPhoto = payload.isPhoto || payload.isEmpty
@@ -84,15 +78,15 @@ final class VoidController {
     /// Links that arrive another way, such as the Services menu.
     func swallow(_ link: URL) {
         screen = NSScreen.main
-        gulp()
+        gulp(nil)
         begin(DropPayload(link: link))
     }
 
-    private func gulp() {
+    private func gulp(_ thing: VoidCanvas.Dragged?) {
         // Waking the audio hardware can take half a second, so it must not hold up the drop.
         if settings.playsSound, let gulpSound { DispatchQueue.global(qos: .userInitiated).async { gulpSound.play() } }
         show(.swallowing)
-        canvas.swallow()
+        canvas.swallow(thing)
     }
 
     private func begin(_ payload: DropPayload) {
@@ -102,7 +96,7 @@ final class VoidController {
         }
         let id = downloads.add(payload)
         tracked = id
-        after(0.5) { [weak self] in
+        after(0.85) { [weak self] in
             // A small file can be finished before the gulp is.
             guard let self, tracked == id, let record = downloads.record(id) else { return }
             if record.status.isActive { show(.working(downloads.progress[id])) } else { showResult(record) }
@@ -167,19 +161,18 @@ final class VoidController {
 
     var canMove: Bool { model.mode == .placing }
 
-    func dropped(at frame: NSRect) {
+    func dropped(at center: NSPoint) {
         guard let screen = panel.screen ?? self.screen else { return }
         self.screen = screen
-        let area = screen.visibleFrame
-        let width = max(area.width - frame.width, 1), height = max(area.height - frame.height, 1)
-        settings.anchor = VoidAnchor(x: (frame.minX - area.minX) / width, y: (frame.minY - area.minY) / height)
-            .snapped(width: width, height: height)
+        let room = self.room(on: screen)
+        settings.anchor = VoidAnchor(x: (center.x - room.minX) / room.width, y: (center.y - room.minY) / room.height)
+            .snapped(width: room.width, height: room.height)
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.22
+            context.duration = 0.28
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrame(self.frame(for: frame.size), display: true)
+            panel.animator().setFrame(self.frame, display: true)
         }
-        canvas.look(behind: self.frame(for: frame.size), on: screen, model.mode)
+        canvas.look(on: screen)
     }
 
     // MARK: Showing and hiding
@@ -196,22 +189,18 @@ final class VoidController {
     private func show(_ mode: VoidModel.Mode) {
         showing += 1
         model.diameter = settings.size.diameter
+        panel.setFrame(frame, display: true)
+        if case .failed = mode { model.labelShift = labelShift }
         model.mode = mode
-        let size: CGSize
-        switch mode {
-        case .working, .succeeded: size = CGSize(width: 68, height: 68)
-        case .failed: size = CGSize(width: 270, height: 84)
-        default: size = CGSize(width: settings.size.diameter * 1.25, height: settings.size.diameter * 1.25)
-        }
         // Results are only there to be read, so clicks go through to the app underneath.
+        // While working or placing, the canvas lets clicks through everywhere but on the hole itself.
         switch mode {
         case .failed, .succeeded: panel.ignoresMouseEvents = true
         default: panel.ignoresMouseEvents = false
         }
-        panel.setFrame(frame(for: size), display: true)
-        canvas.look(behind: panel.frame, on: panel.screen ?? screen, mode)
-        canvas.apply(mode)
+        canvas.apply(mode, diameter: settings.size.diameter)
         panel.orderFrontRegardless()
+        canvas.look(on: current)
     }
 
     private func hide(after delay: Double) {
@@ -222,8 +211,8 @@ final class VoidController {
         showing += 1
         model.mode = .hidden
         panel.ignoresMouseEvents = true
-        canvas.apply(.hidden)
-        after(0.35) { [weak self] in
+        canvas.apply(.hidden, diameter: settings.size.diameter)
+        after(0.75) { [weak self] in
             self?.panel.orderOut(nil)
             self?.canvas.rest()
         }
@@ -237,12 +226,31 @@ final class VoidController {
         }
     }
 
-    private func frame(for size: CGSize) -> NSRect {
-        // The remembered display may be gone; the anchor is relative, so any display works.
-        let current = screen.flatMap { NSScreen.screens.contains($0) ? $0 : nil } ?? NSScreen.main ?? NSScreen.screens.first
-        let area = current?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        return NSRect(x: area.minX + (area.width - size.width) * settings.anchor.x,
-                      y: area.minY + (area.height - size.height) * settings.anchor.y, width: size.width, height: size.height)
+    // The remembered display may be gone; the anchor is relative, so any display works.
+    private var current: NSScreen? {
+        screen.flatMap { NSScreen.screens.contains($0) ? $0 : nil } ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
+    /// Where the middle of the void may be. The bending reaches further out and may run off the edge of the display.
+    private func room(on screen: NSScreen?) -> NSRect {
+        let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let margin = settings.size.diameter * 0.62
+        return area.insetBy(dx: min(margin, area.width / 2 - 1), dy: min(margin, area.height / 2 - 1))
+    }
+
+    private var frame: NSRect {
+        let room = room(on: current), side = VoidScene.viewSide(diameter: settings.size.diameter)
+        return NSRect(x: room.minX + room.width * settings.anchor.x - side / 2,
+                      y: room.minY + room.height * settings.anchor.y - side / 2, width: side, height: side)
+    }
+
+    /// Moves the message inwards when the void sits in a corner, so all of it can be read.
+    private var labelShift: CGSize {
+        guard let area = current?.visibleFrame else { return .zero }
+        let label = NSRect(x: frame.midX - 130, y: frame.midY - 42, width: 260, height: 84)
+        let dx = max(area.minX + 8 - label.minX, 0) + min(area.maxX - 8 - label.maxX, 0)
+        let dy = max(area.minY + 8 - label.minY, 0) + min(area.maxY - 8 - label.maxY, 0)
+        return CGSize(width: dx, height: -dy)
     }
 }
 
@@ -278,96 +286,3 @@ final class VoidPanel: NSPanel {
     override var canBecomeKey: Bool { false }
 }
 
-/// The void's surface: takes drops, moves when placing, cancels on click while working.
-final class VoidCanvas: NSView {
-    weak var controller: VoidController?
-    private let model: VoidModel
-    private let swirl = VoidMetalView(size: 200)
-    private var grab: NSPoint?
-
-    init(model: VoidModel) {
-        self.model = model
-        super.init(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
-        wantsLayer = true
-        let overlay = PassthroughHost(rootView: VoidOverlay(model: model))
-        for view in [swirl, overlay] {
-            view.frame = bounds
-            view.autoresizingMask = [.width, .height]
-            addSubview(view)
-        }
-        registerForDraggedTypes([.URL, .html, .fileURL, .png, .tiff, DropReader.archiveType]
-            + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        setAccessibilityLabel("Void drop zone")
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-
-    func apply(_ mode: VoidModel.Mode) {
-        switch mode {
-        case .hidden, .failed: swirl.targetRadius = 0
-        case .hovering, .swallowing: swirl.targetRadius = 1
-        case .working, .succeeded: swirl.targetRadius = 0.98
-        case .placing, .inviting: swirl.targetRadius = 0.8
-        }
-        swirl.targetPull = mode == .hovering || mode == .swallowing ? 1 : 0
-        if mode != .hidden, swirl.isPaused { swirl.start() }
-    }
-
-    /// Only the open void bends the screen; the small progress ring doesn't need to.
-    func look(behind frame: NSRect, on screen: NSScreen?, _ mode: VoidModel.Mode) {
-        switch mode {
-        case .placing, .inviting, .hovering, .swallowing: if let screen { swirl.behind?.show(frame, on: screen) }
-        default: swirl.behind?.hide()
-        }
-    }
-
-    func swallow() { swirl.swallow() }
-    func rest() { swirl.stop() }
-
-    // MARK: Drops
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        controller?.hover(true)
-        return .copy
-    }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
-    override func draggingEnded(_ sender: NSDraggingInfo) { controller?.dropSessionEnded() }
-    override func draggingExited(_ sender: NSDraggingInfo?) { controller?.hover(false) }
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { controller?.accept(sender) ?? false }
-
-    // MARK: Mouse
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
-
-    override func mouseDown(with event: NSEvent) {
-        if controller?.canMove == true { grab = event.locationInWindow } else { controller?.cancelTracked() }
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let grab, let window else { return }
-        let mouse = NSEvent.mouseLocation
-        window.setFrameOrigin(NSPoint(x: mouse.x - grab.x, y: mouse.y - grab.y))
-        look(behind: window.frame, on: window.screen, model.mode)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard grab != nil, let window else { return }
-        grab = nil
-        controller?.dropped(at: window.frame)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
-    }
-    override func mouseEntered(with event: NSEvent) { model.isPointerOver = true }
-    override func mouseExited(with event: NSEvent) { model.isPointerOver = false }
-}
-
-private final class PassthroughHost<Content: View>: NSHostingView<Content> {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
