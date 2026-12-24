@@ -96,13 +96,14 @@ public final class DownloadManager: ObservableObject {
             guard let record = record(id) else { continue }
             update(id) { $0.status = .downloading }
             let job = DownloadJob(web: web, engine: VideoEngine.locate(), payload: record.payload, destination: folder(), date: record.createdAt)
-            running[id] = Task { [weak self] in
-                let result = await job.run { value in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.running[id] != nil else { return }
-                        self.progress[id] = max(value, self.progress[id] ?? 0)
-                    }
+            let report: @Sendable (Double) -> Void = { [weak self] value in
+                Task { @MainActor [weak self] in
+                    guard let self, self.running[id] != nil else { return }
+                    self.progress[id] = max(value, self.progress[id] ?? 0)
                 }
+            }
+            running[id] = Task { [weak self] in
+                let result = await job.run(progress: report)
                 self?.settle(id, result)
             }
         }
