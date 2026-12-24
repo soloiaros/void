@@ -1,0 +1,126 @@
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// The app's HTTP access. No cookies or browser sign-in are ever used.
+struct Web: Sendable {
+    static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+    private let session: URLSession
+
+    init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = 30
+        config.httpAdditionalHeaders = ["User-Agent": Self.userAgent, "Accept-Language": "en-US,en;q=0.9"]
+        session = URLSession(configuration: config)
+    }
+
+    struct Page {
+        let url: URL
+        let mime: String
+        let html: String?
+    }
+
+    struct ImageInfo: Sendable {
+        let width: Int
+        let height: Int
+        var area: Int { width * height }
+    }
+
+    /// Opens an address. The body is only read when it is a web page, so pointing this at a large file is cheap.
+    func open(_ url: URL) async throws -> Page {
+        var request = URLRequest(url: url)
+        request.setValue("text/html,application/xhtml+xml,image/*,video/*;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        try Self.check(response)
+        let mime = response.mimeType?.lowercased() ?? ""
+        let final = response.url ?? url
+        guard mime.contains("html") || mime.contains("xml") && !mime.contains("svg") else {
+            return Page(url: final, mime: mime, html: nil)
+        }
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count >= 6_000_000 { break }
+        }
+        return Page(url: final, mime: mime, html: String(decoding: data, as: UTF8.self))
+    }
+
+    /// Reads an image's real pixel size, from its first bytes when the server allows it.
+    func measure(_ url: URL, referer: URL?) async throws -> ImageInfo {
+        for range in ["bytes=0-131071", nil] {
+            var request = imageRequest(url, referer: referer)
+            if let range { request.setValue(range, forHTTPHeaderField: "Range") }
+            let (data, response) = try await session.data(for: request)
+            try Self.check(response)
+            let mime = response.mimeType?.lowercased() ?? ""
+            // Vector images have no pixel size and are always the original.
+            if mime.contains("svg") { return ImageInfo(width: 100_000, height: 100_000) }
+            if let info = Self.pixelSize(CGImageSourceCreateWithData(data as CFData, nil)) { return info }
+            if mime.contains("html") { break }
+            if (response as? HTTPURLResponse)?.statusCode == 200 { break }
+        }
+        throw DownloadFailure.noMedia
+    }
+
+    func download(_ url: URL, referer: URL?, to destination: URL,
+                  progress: @escaping @Sendable (Double) -> Void) async throws -> String {
+        let watcher = ProgressWatcher(progress)
+        let (temp, response) = try await session.download(for: imageRequest(url, referer: referer), delegate: watcher)
+        do {
+            try Self.check(response)
+            try FileManager.default.moveItem(at: temp, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: temp)
+            throw error
+        }
+        return response.mimeType?.lowercased() ?? ""
+    }
+
+    private func imageRequest(_ url: URL, referer: URL?) -> URLRequest {
+        var request = URLRequest(url: url)
+        // Not asking for webp or avif keeps image servers from re-encoding the file for us.
+        request.setValue("image/png,image/jpeg,image/gif,video/*,*/*;q=0.5", forHTTPHeaderField: "Accept")
+        if let referer { request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer") }
+        return request
+    }
+
+    static func pixelSize(_ source: CGImageSource?) -> ImageInfo? {
+        guard let source, let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else { return nil }
+        return ImageInfo(width: width, height: height)
+    }
+
+    private static func check(_ response: URLResponse) throws {
+        guard let http = response as? HTTPURLResponse else { return }
+        switch http.statusCode {
+        case 200..<300: return
+        case 401, 407: throw DownloadFailure.signIn
+        case 403, 451: throw DownloadFailure(.site, "The site refused the download")
+        case 404, 410: throw DownloadFailure(.noMedia, "The file is no longer there")
+        default: throw DownloadFailure(.site, "The site answered with error \(http.statusCode)")
+        }
+    }
+
+    static func isNetworkLoss(_ error: Error) -> Bool {
+        if let failure = error as? DownloadFailure { return failure.kind == .network }
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost,
+                .cannotFindHost, .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed].contains(code)
+    }
+}
+
+private final class ProgressWatcher: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @Sendable (Double) -> Void
+    private var observation: NSKeyValueObservation?
+
+    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.progress.observe(\.fractionCompleted) { [report] progress, _ in
+            if progress.totalUnitCount > 0 { report(progress.fractionCompleted) }
+        }
+    }
+}
