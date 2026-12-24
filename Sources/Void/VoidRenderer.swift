@@ -17,7 +17,11 @@ final class VoidRenderer {
               let blank = device.makeTexture(descriptor: .texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false))
         else { return nil }
         do {
-            let library = try device.makeLibrary(source: voidShaderSource, options: nil)
+            var source = voidShaderSource
+            #if DEBUG // lets the shader be tuned without building again
+            if let file = ProcessInfo.processInfo.environment["VOID_SHADER"] { source = try String(contentsOfFile: file, encoding: .utf8) }
+            #endif
+            let library = try device.makeLibrary(source: source, options: nil)
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = library.makeFunction(name: "voidVertex")
             descriptor.fragmentFunction = library.makeFunction(name: "voidFragment")

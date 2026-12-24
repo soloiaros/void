@@ -27,7 +27,7 @@ struct Uniforms {
 
 constant float EINSTEIN = 2.7;
 constant float REACH = 1.8;       // in Einstein radii: beyond this nothing bends
-constant float RING = 1.156;
+constant float RING = 1.115;
 
 vertex float4 voidVertex(uint id [[vertex_id]]) {
     return float4(float2((id << 1) & 2, id & 2) * 2.0 - 1.0, 0.0, 1.0);
@@ -97,8 +97,8 @@ static float streaks(float angle, float radius, float time) {
     for (int i = 0; i < 2; i++) {
         float phase = fract(time / 14.0 + 0.5 * float(i));
         float a = angle - speed * (phase - 0.5) * 14.0;
-        float3 p = float3(cos(a) * 1.7, sin(a) * 1.7, radius * 2.4 + float(i) * 17.0);
-        float n = 0.62 * noise(p) + 0.38 * noise(float3(p.xy * 2.1, radius * 7.0 + 5.0));
+        float3 p = float3(cos(a) * 1.7, sin(a) * 1.7, radius * 1.5 + float(i) * 17.0);
+        float n = 0.72 * noise(p) + 0.28 * noise(float3(p.xy * 1.6, radius * 4.6 + 5.0));
         total += n * (1.0 - abs(2.0 * phase - 1.0));
     }
     return total;
@@ -142,8 +142,8 @@ static float4 disk(float2 d, float time) {
                 float shift = sqrt((1.0 - beta * beta) * (1.0 - 1.0 / radius)) / (1.0 - beta * towards);
                 float3 tint = mix(float3(1.0, 0.66, 0.44), float3(1.0, 0.93, 0.86), smoothstep(0.45, 0.85, shift));
                 tint = mix(tint, float3(0.90, 0.94, 1.0), smoothstep(0.9, 1.25, shift));
-                float dense = body * (0.35 + 1.3 * texture);
-                light += through * tint * dense * 1.55 * pow(shift, 4.6);
+                float dense = body * (0.45 + 1.1 * texture);
+                light += through * tint * dense * 1.75 * pow(shift, 5.2);
                 through *= 1.0 - min(0.42 * dense, 0.8);
             }
         }
@@ -183,10 +183,10 @@ fragment float4 voidFragment(float4 position [[position]], constant Uniforms &u 
         base = float4(less.r, base.g, more.b, base.a);
     }
     // Fading out where nothing bends any more hides the seam with the real screen.
-    base *= 1.0 - smoothstep(edge * 0.94, edge, r) * u.hasScreen;
+    base *= 1.0 - smoothstep(edge * 0.985, edge, r) * u.hasScreen;
 
     // Light has a harder time getting out the closer it passes. This is what makes the hole read on a white page.
-    float open = mix(0.30, 1.0, smoothstep(0.95, EINSTEIN * 0.95, r));
+    float open = mix(0.16, 1.0, smoothstep(0.95, EINSTEIN, r));
     float pixel = 1.0 / u.shadow;
     float shadow = 1.0 - smoothstep(1.0 - pixel, 1.0 + pixel, r);
     float keep = mix(1.0, open, min(u.gas + 0.4, 1.0)) * (1.0 - shadow);
@@ -203,10 +203,13 @@ fragment float4 voidFragment(float4 position [[position]], constant Uniforms &u 
     alpha = 1.0 - (1.0 - alpha) * gas.w;
 
     float3 warm = float3(1.0, 0.92, 0.80);
-    float off = (r - RING) / 0.128;
+    float off = (r - RING) / 0.098;
+    off *= off;
     float share = ringShare(d, u);
-    float3 light = gas.rgb + warm * exp(-off * off) * 4.2 * share * (1.0 + 0.6 * u.flash);
-    light += warm * exp(-abs(r - RING) / 0.42) * step(1.0, r + shadow) * (0.10 + 0.9 * u.flash) * share * (1.0 - shadow);
+    float3 light = gas.rgb + warm * exp(-off * off) * 4.4 * share * (1.0 + 0.6 * u.flash);
+    // Haze close in, and a flare when something goes down.
+    float haze = 0.15 * u.gas * (1.0 - smoothstep(1.1, 2.6, r)) + (0.16 + 0.9 * u.flash) * exp(-abs(r - RING) / 0.22);
+    light += float3(1.0, 0.84, 0.68) * haze * share * (1.0 - shadow);
 
     // Light adds up like exposure on film: strong light goes white instead of clipping.
     float3 glow = 1.0 - exp(-light);
