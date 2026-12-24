@@ -22,6 +22,7 @@ struct VoidScene {
         var flash: Float = 0
         var progress: Float = -2
         var itemShown: Float = 0
+        var itemBend: Float = 0
     }
 
     /// The Einstein ring is 2.7 shadow radii out, and it is what reads as the void's size.
@@ -150,6 +151,8 @@ struct VoidScene {
         let lean = min(sunk * 2.2, 1)
         out.itemWay = simd_normalize(upright * (1 - lean) + inward * lean)
         out.item = SIMD4(at.x, at.y, size.x * draw, size.y / draw.squareRoot())
+        let hold = min(fall.elapsed / 0.24, 1)
+        out.itemBend = hold * hold * (3 - 2 * hold)
         out.itemShown = 1 - max((t - 0.86) / 0.14, 0)
         let pulse = (fall.elapsed - Fall.gone * 0.86) / (Fall.length - Fall.gone * 0.86)
         out.flash = pulse > 0 ? sin(min(pulse, 1) * .pi) : 0

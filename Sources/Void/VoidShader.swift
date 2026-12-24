@@ -23,6 +23,7 @@ struct Uniforms {
     float flash;      // extra light while something is swallowed
     float progress;   // -2 plain ring, -1 searching, 0 to 1 filled that far
     float itemShown;
+    float itemBend;   // how far the lens has taken hold of the picture, 0 to 1
 };
 
 constant float EINSTEIN = 2.7;
@@ -68,7 +69,7 @@ static float4 behind(texture2d<float> screen, texture2d<float> picture, float2 d
         color = float4(screen.sample(fine, uv, gradient2d(across, down)).rgb, 1.0);
     }
     if (u.itemShown > 0.0) {
-        float4 item = fallen(picture, at, u);
+        float4 item = fallen(picture, unbent(d, strength * u.itemBend), u);
         color = item + color * (1.0 - item.a);
     }
     return color;
@@ -194,7 +195,8 @@ fragment float4 voidFragment(float4 position [[position]], constant Uniforms &u 
     float open = mix(0.22, 1.0, smoothstep(0.95, EINSTEIN, r));
     float pixel = 1.0 / u.shadow;
     float shadow = 1.0 - smoothstep(1.0 - pixel, 1.0 + pixel, r);
-    float keep = mix(1.0, open, min(u.gas + 0.4, 1.0)) * (1.0 - shadow);
+    open = mix(mix(0.0, 1.0, smoothstep(1.0, 1.75, r)), open, u.gas); // just a tight dark rim around the small progress ring
+    float keep = open * (1.0 - shadow);
     float3 color = base.rgb * keep;
     float alpha = 1.0 - (1.0 - base.a) * keep;
 
