@@ -71,7 +71,8 @@ final class VoidCanvas: NSView {
         return SIMD2(Float(mouse.x - frame.midX), Float(frame.midY - mouse.y))
     }
 
-    private var reach: Float { hole.scene.baseShadow * 4.2 }
+    /// A little past the edge of the bending, so whatever is let go where the screen looks bent falls in.
+    private var reach: Float { hole.scene.baseShadow * 6.6 }
 
     /// Close enough for the void to take hold of what is let go.
     var isPointerInReach: Bool { length(pointer) < reach }
