@@ -48,7 +48,7 @@ fragment float4 voidFragment(Varying in [[stage_in]], constant Uniforms &u [[buf
 
     float core = 0.30 + 0.07 * u.pull;
     float hole = 1.0 - smoothstep(core, core + 0.05, r);
-    float edge = 1.0 - smoothstep(0.52, 1.0, r + (broad - 0.5) * 0.42);
+    float edge = (1.0 - smoothstep(0.52, 1.0, r + (broad - 0.5) * 0.42)) * (1.0 - smoothstep(0.78, 0.99, r));
     float ink = clamp(edge * (0.62 + 0.55 * fine), 0.0, 1.0);
 
     float threads = smoothstep(0.62, 0.95, hair) * (0.35 + 0.65 * broad) * edge * smoothstep(core, core + 0.16, r);
