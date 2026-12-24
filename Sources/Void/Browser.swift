@@ -14,10 +14,12 @@ enum BrowserTab {
 
     /// Browsers on this Mac that can be asked.
     static func installed() -> [(id: String, name: String)] {
-        NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!).compactMap { url in
-            guard let id = Bundle(url: url)?.bundleIdentifier, canAsk(id) else { return nil }
-            return (id, FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""))
-        }.reduce(into: []) { list, item in if !list.contains(where: { $0.id == item.id }) { list.append(item) } }
+        var found: [(id: String, name: String)] = []
+        for url in NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!) {
+            guard let id = Bundle(url: url)?.bundleIdentifier, canAsk(id), !found.contains(where: { $0.id == id }) else { continue }
+            found.append((id, FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")))
+        }
+        return found
     }
 
     enum Access { case allowed, denied, notAsked, notRunning }
