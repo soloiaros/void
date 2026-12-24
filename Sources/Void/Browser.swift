@@ -59,16 +59,19 @@ enum BrowserTab {
 
 /// The browser's own copy of a dragged photo, kept in case the site won't serve the file to anyone else.
 enum BrowserCopy {
-    static func receive(_ promise: NSFilePromiseReceiver?) async -> URL? {
-        guard let promise else { return nil }
+    /// Has to be called on the main thread while the drop is being handled; AppKit refuses anything later.
+    @MainActor static func receive(_ promise: NSFilePromiseReceiver?) -> Task<URL?, Never> {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("VoidDrop-\(UUID().uuidString)")
-        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
-        let once = Once()
-        return await withCheckedContinuation { continuation in
-            promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: OperationQueue()) { url, error in
-                if once.claim() { continuation.resume(returning: error == nil ? url : nil) }
-            }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 4) { if once.claim() { continuation.resume(returning: nil) } }
+        guard let promise, (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil
+        else { return Task { nil } }
+        let (answers, answer) = AsyncStream.makeStream(of: URL?.self)
+        promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: OperationQueue()) { url, error in
+            answer.yield(error == nil ? url : nil)
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 4) { answer.yield(nil) }
+        return Task {
+            for await url in answers { return url }
+            return nil
         }
     }
 
@@ -77,11 +80,5 @@ enum BrowserCopy {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: temp.path)) ?? [] where name.hasPrefix("VoidDrop-") {
             try? FileManager.default.removeItem(at: temp.appendingPathComponent(name))
         }
-    }
-
-    private final class Once: @unchecked Sendable {
-        private let lock = NSLock()
-        private var used = false
-        func claim() -> Bool { lock.withLock { defer { used = true }; return !used } }
     }
 }

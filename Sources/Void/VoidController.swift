@@ -63,13 +63,14 @@ final class VoidController {
         isInviting = false
         gulp()
 
+        // Only photos can be missing the page they came from; a link or tab already is the page.
+        let isPhoto = payload.isPhoto || payload.isEmpty
+        let copy = BrowserCopy.receive(isPhoto ? promises.first : nil)
         let app = sourceApp
         Task {
-            // Only photos can be missing the page they came from; a link or tab already is the page.
-            if payload.isPhoto || payload.isEmpty {
-                async let copy = BrowserCopy.receive(promises.first)
+            if isPhoto {
                 async let tab = BrowserTab.front(of: app)
-                payload.browserCopy = await copy
+                payload.browserCopy = await copy.value
                 if let tab = await tab {
                     if payload.page == nil { payload.page = tab.url }
                     if payload.pageTitle == nil { payload.pageTitle = tab.title }
