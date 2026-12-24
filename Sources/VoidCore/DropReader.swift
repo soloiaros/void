@@ -2,7 +2,8 @@ import AppKit
 
 /// Turns what a browser puts on the drag pasteboard into a `DropPayload`.
 public enum DropReader {
-    static let webArchive = NSPasteboard.PasteboardType("com.apple.webarchive")
+    public static let archiveType = NSPasteboard.PasteboardType("com.apple.webarchive")
+    static let webArchive = archiveType
     static let urlName = NSPasteboard.PasteboardType("public.url-name")
     static let chromiumSource = NSPasteboard.PasteboardType("org.chromium.source-url")
 
