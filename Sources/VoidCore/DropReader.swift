@@ -17,7 +17,8 @@ public enum DropReader {
         return types.contains { media.contains($0.rawValue) }
     }
 
-    public static func read(_ pasteboard: NSPasteboard) -> DropPayload {
+    /// `firstAddress` is the first address seen on the pasteboard as this drag began, if any.
+    public static func read(_ pasteboard: NSPasteboard, firstAddress: String? = nil) -> DropPayload {
         var html = pasteboard.string(forType: .html)
         var page = pasteboard.string(forType: chromiumSource).flatMap { HTMLScan.webURL($0, base: nil) }
 
@@ -30,7 +31,17 @@ public enum DropReader {
         }
 
         let address = pasteboard.string(forType: .URL) ?? pasteboard.string(forType: .string)
+        if let link = replacedLink(firstAddress: firstAddress, address: address) { return DropPayload(link: link) }
         return read(html: html, address: address, name: pasteboard.string(forType: urlName), page: page)
+    }
+
+    /// Once a photo has been dragged, Safari's engine hands over that same photo for every later link dragged in the tab.
+    /// The right link is on the pasteboard for a few milliseconds before that happens. Photos never show an address that early,
+    /// so a first address that differs from the final one is the link that was really picked up.
+    static func replacedLink(firstAddress: String?, address: String?) -> URL? {
+        guard let firstAddress, let address, let first = HTMLScan.webURL(firstAddress, base: nil),
+              first != HTMLScan.webURL(address, base: nil) else { return nil }
+        return first
     }
 
     public static func read(html: String?, address: String?, name: String?, page: URL?) -> DropPayload {

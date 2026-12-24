@@ -5,6 +5,9 @@ import VoidCore
 /// Owns the floating void: when it shows, where it sits, and what it does with a drop.
 @MainActor
 final class VoidController {
+    /// Supplied by the drag monitor.
+    var firstAddress: () -> String? = { nil }
+
     private let settings: VoidSettings
     private let downloads: DownloadManager
     private let model = VoidModel()
@@ -55,7 +58,7 @@ final class VoidController {
     }
 
     func accept(_ info: NSDraggingInfo) -> Bool {
-        var payload = DropReader.read(info.draggingPasteboard)
+        var payload = DropReader.read(info.draggingPasteboard, firstAddress: firstAddress())
         let promises = info.draggingPasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
         guard !payload.isEmpty || !promises.isEmpty else { return false }
         isInviting = false

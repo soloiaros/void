@@ -96,6 +96,26 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         #expect(drop.images.map(\.url) == [url("https://a.example/big.jpg")])
     }
 
+    /// Safari's engine keeps offering the last dragged photo when a link is dragged after it.
+    @Test func linkDraggedAfterAPhotoStaysALink() {
+        let board = NSPasteboard(name: .init("void-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        let photo = "https://a.example/photo.jpg"
+        let archive: [String: Any] = ["WebMainResource": ["WebResourceData": Data("<img src=\"\(photo)\">".utf8), "WebResourceURL": "https://a.example/"]]
+        board.setString(photo, forType: .URL)
+        board.setData(try! PropertyListSerialization.data(fromPropertyList: archive, format: .binary, options: 0), forType: DropReader.archiveType)
+
+        let link = DropReader.read(board, firstAddress: "https://a.example/clip.html")
+        #expect(link.link == url("https://a.example/clip.html"))
+        #expect(!link.isPhoto && link.images.isEmpty)
+        // A real photo drag shows nothing early, or the photo's own address.
+        for first in [nil, photo, "not an address"] {
+            let same = DropReader.read(board, firstAddress: first)
+            #expect(same.isPhoto && same.images.map(\.url) == [url(photo)])
+        }
+    }
+
     @Test func selectedTextIsNotMedia() {
         #expect(!DropReader.looksLikeMedia([.html, .string, .rtf]))
     }

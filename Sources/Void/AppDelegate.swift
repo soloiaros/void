@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
         drags.onBegin = { [weak self] screen, app in self?.theVoid.dragBegan(on: screen, from: app) }
         drags.onEnd = { [weak self] in self?.theVoid.dragEnded() }
+        theVoid.firstAddress = { [drags] in drags.firstAddress }
         drags.start()
 
         downloads.onFinish = { [weak self] record in

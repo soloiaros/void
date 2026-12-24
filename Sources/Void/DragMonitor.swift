@@ -2,13 +2,19 @@ import AppKit
 import VoidCore
 
 /// Notices when a photo, link or tab starts being dragged in a browser.
-/// It watches mouse movement and the drag pasteboard's type list; the contents are only read after a drop on the void.
+/// It watches mouse movement and the drag pasteboard. Until something is dropped on the void it only notes the address being
+/// dragged, keeps it in memory, and forgets it at the next click.
 @MainActor
 final class DragMonitor {
     var onBegin: ((NSScreen, NSRunningApplication?) -> Void)?
     var onEnd: (() -> Void)?
 
+    /// The first address this drag put on the pasteboard. See `DropReader.replacedLink`.
+    var firstAddress: String? { firstLook.address }
+
     private let pasteboard = NSPasteboard(name: .drag)
+    private let firstLook = FirstLook()
+    private var isPressed = false
     private var monitors: [Any] = []
     private var countBefore = 0
     private var pressedAt = NSPoint.zero
@@ -23,6 +29,8 @@ final class DragMonitor {
             guard let self else { return }
             countBefore = pasteboard.changeCount
             pressedAt = NSEvent.mouseLocation
+            isPressed = true
+            firstLook.forget()
         }
         watch(.leftMouseDragged) { [weak self] event in self?.moved(event) }
         watch(.leftMouseUp) { [weak self] _ in self?.ended() }
@@ -34,6 +42,10 @@ final class DragMonitor {
     }
 
     private func moved(_ event: NSEvent) {
+        if isPressed {
+            isPressed = false
+            firstLook.start(after: countBefore)
+        }
         guard !isDragging, event.timestamp - lastCheck > 0.05 else { return }
         lastCheck = event.timestamp
         let count = pasteboard.changeCount
@@ -53,6 +65,7 @@ final class DragMonitor {
     }
 
     private func ended() {
+        firstLook.stop()
         guard isDragging else { return }
         isDragging = false
         watchdog?.invalidate()
@@ -87,4 +100,32 @@ final class DragMonitor {
         if let extra = ProcessInfo.processInfo.environment["VOID_EXTRA_BROWSER"], Profile.name != nil { ids.insert(extra) }
         return ids
     }
+}
+
+/// Looks at the drag pasteboard every millisecond while a drag is starting, because the first address can be gone in five.
+private final class FirstLook: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "app.void.firstlook", qos: .userInteractive)
+    private let lock = NSLock()
+    private var found: String?
+    private var turn = 0
+
+    var address: String? { lock.withLock { found } }
+
+    func start(after count: Int) {
+        let current = lock.withLock { turn += 1; found = nil; return turn }
+        queue.async { [weak self] in
+            let pasteboard = NSPasteboard(name: .drag)
+            let deadline = Date(timeIntervalSinceNow: 3)
+            while let self, lock.withLock({ self.turn == current }), Date() < deadline {
+                // The change shows up slightly before the address does, so it keeps looking until there is one.
+                if pasteboard.changeCount != count, let address = pasteboard.string(forType: .URL) {
+                    return lock.withLock { if self.turn == current { self.found = address } }
+                }
+                usleep(1000)
+            }
+        }
+    }
+
+    func stop() { lock.withLock { turn += 1 } }
+    func forget() { lock.withLock { turn += 1; found = nil } }
 }
