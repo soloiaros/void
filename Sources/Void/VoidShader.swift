@@ -1,102 +1,217 @@
-/// The void: a whirlpool with a breathing, uneven mouth, sea-glass threads and a copper crescent that orbits the rim.
-/// When a picture of the screen behind it is available, it bends that picture inwards like a lens.
+/// The void: a black hole in front of the real screen.
+///
+/// Three things are drawn, all in units of the shadow's radius:
+/// - the screen behind, bent by a point-mass lens: lines bow around the hole, and a flipped second copy folds up inside the Einstein ring;
+/// - a tilted disk of hot gas, found by tracing each light ray along its curved path, so the far side of the disk shows above the hole;
+/// - the photon ring around the shadow, which doubles as the progress ring.
 /// Compiled when the app starts, so building needs no Metal toolchain.
 let voidShaderSource = """
 #include <metal_stdlib>
 using namespace metal;
 
-struct Uniforms { float time; float pull; float radius; float flash; float lens; };
-struct Varying { float4 position [[position]]; float2 uv; };
+struct Uniforms {
+    float4 screen;    // where the view sits on the display: xy origin, zw size, both as fractions of the display
+    float4 item;      // the swallowed picture: xy centre, zw half size, in shadow radii
+    float2 view;      // view size in pixels
+    float2 hole;      // centre of the hole in pixels, y down
+    float2 itemWay;   // direction from the hole to the picture
+    float shadow;     // radius of the shadow in pixels
+    float time;
+    float lens;       // how strongly the screen bends, 0 to 1
+    float hasScreen;  // 1 when there is a picture of the screen
+    float gas;        // brightness of the disk
+    float flash;      // extra light while something is swallowed
+    float progress;   // -2 plain ring, -1 searching, 0 to 1 filled that far
+    float itemShown;
+};
 
-vertex Varying voidVertex(uint id [[vertex_id]]) {
-    float2 corner = float2((id << 1) & 2, id & 2);
-    Varying out;
-    out.position = float4(corner * 2.0 - 1.0, 0.0, 1.0);
-    out.uv = corner * 2.0 - 1.0;
-    return out;
+constant float EINSTEIN = 2.7;
+constant float REACH = 1.8;       // in Einstein radii: beyond this nothing bends
+constant float RING = 1.156;
+
+vertex float4 voidVertex(uint id [[vertex_id]]) {
+    return float4(float2((id << 1) & 2, id & 2) * 2.0 - 1.0, 0.0, 1.0);
 }
 
-static float hash(float2 p) {
-    p = fract(p * float2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+// ---- The lens ----
+
+// Where the light seen at `d` really came from.
+static float2 unbent(float2 d, float strength) {
+    float rr = max(dot(d, d), 0.04);
+    float fade = 1.0 - smoothstep(EINSTEIN, EINSTEIN * REACH, sqrt(rr));
+    return d * (1.0 - strength * EINSTEIN * EINSTEIN * fade / rr);
 }
 
-// Value noise that repeats every `period` cells along y, so it joins up around the circle.
-static float noise(float2 p, float period) {
-    float2 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float y0 = fmod(fmod(i.y, period) + period, period);
-    float y1 = fmod(y0 + 1.0, period);
-    return mix(mix(hash(float2(i.x, y0)), hash(float2(i.x + 1.0, y0)), f.x),
-               mix(hash(float2(i.x, y1)), hash(float2(i.x + 1.0, y1)), f.x), f.y);
+// The swallowed picture, lying in the plane of the screen and stretched towards the hole.
+static float4 fallen(texture2d<float> picture, float2 at, constant Uniforms &u) {
+    constexpr sampler smooth(filter::linear, address::clamp_to_edge);
+    float2 q = at - u.item.xy;
+    q = float2(dot(q, u.itemWay), dot(q, float2(-u.itemWay.y, u.itemWay.x)));
+    // Undo the turn, so the picture is upright when it is let go and only leans as it falls.
+    float2 face = q / max(u.item.zw, 0.001);
+    float2 edge = smoothstep(1.0, 0.96, abs(face));
+    if (edge.x * edge.y <= 0.0) { return float4(0.0); }
+    return picture.sample(smooth, face * 0.5 + 0.5, level(0.0)) * edge.x * edge.y * u.itemShown;
 }
 
-// The screen behind, seen through the void: pulled towards the middle and wound around it.
-static float3 bent(texture2d<float> screen, float2 p, float r, float radius, float core, float pull, float spread) {
-    constexpr sampler linear(filter::linear, address::mirrored_repeat);
-    float reach = 1.0 - smoothstep(0.45, 0.97, r);
-    float source = r - spread * core * core * (1.25 + 0.5 * pull) * reach / max(r, 0.05);
-    float twist = (0.55 + 0.9 * pull) * reach * reach;
-    float2 way = p / max(r, 0.001);
-    way = float2(way.x * cos(twist) - way.y * sin(twist), way.x * sin(twist) + way.y * cos(twist));
-    float2 at = way * source * radius;
-    return screen.sample(linear, float2(0.5 + 0.5 * at.x, 0.5 - 0.5 * at.y)).rgb;
-}
-
-fragment float4 voidFragment(Varying in [[stage_in]], constant Uniforms &u [[buffer(0)]],
-                             texture2d<float> screen [[texture(0)]]) {
-    float radius = max(u.radius, 0.001);
-    float2 p = in.uv / radius;
-    float r = length(p);
-    if (r > 1.0) { return float4(0.0); }
-    float angle = atan2(p.y, p.x);
-    float turn = angle / (2.0 * M_PI_F) + 0.5;
-    float depth = log(max(r, 0.02));
-
-    // Spiral coordinates: moving inward also moves around, more tightly when something is being pulled in.
-    float spin = turn + depth * (0.42 + 0.22 * u.pull) + u.time * 0.10;
-    float fall = depth * 2.2 + u.time * 0.55;
-    float broad = noise(float2(fall, spin * 5.0), 5.0);
-    float fine = noise(float2(fall * 2.1 + 7.0, spin * 14.0 + broad * 1.5), 14.0);
-    float hair = noise(float2(fall * 1.3 + 19.0, spin * 40.0 + broad * 3.0), 40.0);
-
-    // The mouth is never quite round, and breathes.
-    float lobes = sin(angle * 3.0 + u.time * 0.7) * 0.030 + sin(angle * 2.0 - u.time * 0.45) * 0.022;
-    float core = (0.27 + 0.08 * u.pull) * (1.0 + lobes * 2.4 + 0.03 * sin(u.time * 1.3));
-    float hole = 1.0 - smoothstep(core, core + 0.045, r);
-    float rim = 1.0 - smoothstep(0.78, 0.99, r);
-    float edge = (1.0 - smoothstep(0.50, 1.0, r + (broad - 0.5) * 0.42)) * rim;
-
-    // With the screen showing through, the ink thins out so the bending can be seen.
-    float ink = clamp(edge * (0.62 + 0.55 * fine), 0.0, 1.0) * mix(1.0, 0.42 + 0.3 * smoothstep(0.7, 0.3, r), u.lens);
-    float threads = smoothstep(0.60, 0.95, hair) * (0.35 + 0.65 * broad) * edge * smoothstep(core, core + 0.18, r);
-
-    float orbit = pow(max(cos(angle - u.time * 0.9), 0.0), 2.5);
-    float from = r - core;
-    float ember = exp(-pow((from - 0.045) / 0.030, 2.0)) * (0.16 + orbit) + exp(-max(from, 0.0) / 0.10) * orbit * 0.45 * (1.0 - hole);
-    ember *= (0.75 + 0.5 * fine) * (0.85 + 0.5 * u.pull);
-
-    float3 deep = mix(float3(0.012, 0.045, 0.060), float3(0.045, 0.125, 0.145), broad);
-    float3 glass = float3(0.52, 0.86, 0.82);
-    float3 copper = mix(float3(0.86, 0.36, 0.14), float3(1.0, 0.76, 0.48), clamp(ember, 0.0, 1.0));
-
-    float3 light = glass * (threads * 0.75 + u.flash * edge * 0.35) + copper * ember;
-    float glow = clamp(max(max(light.r, light.g), light.b), 0.0, 1.0);
-
-    float3 color = deep * ink;
-    float alpha = ink;
-    if (u.lens > 0.001) {
-        // Red, green and blue bend by slightly different amounts, as they would through glass.
-        float3 behind = float3(bent(screen, p, r, radius, core, u.pull, 0.94).r,
-                               bent(screen, p, r, radius, core, u.pull, 1.00).g,
-                               bent(screen, p, r, radius, core, u.pull, 1.06).b);
-        float shown = u.lens * rim * (1.0 - ink);
-        color += behind * shown;
-        alpha += shown;
+static float4 behind(texture2d<float> screen, texture2d<float> picture, float2 d, float strength, constant Uniforms &u) {
+    constexpr sampler fine(filter::linear, mip_filter::linear, address::mirrored_repeat, max_anisotropy(12));
+    float2 at = unbent(d, strength);
+    float4 color = float4(0.0);
+    if (u.hasScreen > 0.5) {
+        // The bend squeezes a wide area into a few pixels near the ring, so say how wide each sample has to be.
+        float step = 1.0 / u.shadow;
+        float2 scale = u.shadow / u.view * u.screen.zw;
+        float2 across = (unbent(d + float2(step, 0.0), strength) - at) * scale;
+        float2 down = (unbent(d + float2(0.0, step), strength) - at) * scale;
+        float2 uv = u.screen.xy + (u.hole / u.view) * u.screen.zw + at * scale;
+        color = float4(screen.sample(fine, uv, gradient2d(across, down)).rgb, 1.0);
     }
-    color = color * (1.0 - glow * 0.6) + light;
-    alpha = max(alpha, glow);
-    return float4(min(color * (1.0 - hole), 1.0), max(alpha, hole));
+    if (u.itemShown > 0.0) {
+        float4 item = fallen(picture, at, u);
+        color = item + color * (1.0 - item.a);
+    }
+    return color;
+}
+
+// ---- The gas ----
+
+static float hash(float3 p) {
+    p = fract(p * float3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+static float noise(float3 p) {
+    float3 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float4 low = float4(hash(i), hash(i + float3(1, 0, 0)), hash(i + float3(0, 1, 0)), hash(i + float3(1, 1, 0)));
+    float4 high = float4(hash(i + float3(0, 0, 1)), hash(i + float3(1, 0, 1)), hash(i + float3(0, 1, 1)), hash(i + float3(1, 1, 1)));
+    float4 both = mix(low, high, f.z);
+    return mix(mix(both.x, both.y, f.x), mix(both.z, both.w, f.x), f.y);
+}
+
+// Gas closer in orbits faster. Two copies take turns starting afresh, so the streaks never wind up into threads.
+static float streaks(float angle, float radius, float time) {
+    float speed = 2.6 * pow(radius, -1.5), total = 0.0;
+    for (int i = 0; i < 2; i++) {
+        float phase = fract(time / 14.0 + 0.5 * float(i));
+        float a = angle - speed * (phase - 0.5) * 14.0;
+        float3 p = float3(cos(a) * 1.7, sin(a) * 1.7, radius * 2.4 + float(i) * 17.0);
+        float n = 0.62 * noise(p) + 0.38 * noise(float3(p.xy * 2.1, radius * 7.0 + 5.0));
+        total += n * (1.0 - abs(2.0 * phase - 1.0));
+    }
+    return total;
+}
+
+// Follows one ray of light past the hole and gathers what the disk adds. Lengths are in horizon radii.
+// Returns the light, and in w how much of what lies behind still gets through.
+static float4 disk(float2 d, float time) {
+    if (dot(d, d) > 17.0) { return float4(0.0, 0.0, 0.0, 1.0); }
+    const float roll = 0.42, tilt = 1.23;
+    float3 normal = float3(-sin(roll) * sin(tilt), cos(roll) * sin(tilt), cos(tilt));
+    float3 along = float3(cos(roll), sin(roll), 0.0);
+    float3 across = cross(normal, along);
+
+    float3 x = float3(d.x * 2.598, -d.y * 2.598, 13.0), v = float3(0.0, 0.0, -1.0);
+    float3 spin = cross(x, v);
+    float pull = -1.5 * dot(spin, spin);
+    float side = dot(x, normal);
+    float3 light = float3(0.0);
+    float through = 1.0;
+
+    for (int i = 0; i < 72; i++) {
+        float rr = dot(x, x), r = sqrt(rr);
+        if (r < 1.03 || (r > 13.5 && dot(x, v) > 0.0)) { break; }
+        float dt = clamp(0.17 * (r - 0.4), 0.06, 1.6);
+        v += 0.5 * dt * pull * x / (rr * rr * r);
+        float3 next = x + v * dt;
+        float nn = dot(next, next);
+        v += 0.5 * dt * pull * next / (nn * nn * sqrt(nn));
+        float now = dot(next, normal);
+        if (side * now < 0.0) {
+            float3 hit = mix(x, next, side / (side - now));
+            float radius = length(hit);
+            float body = smoothstep(2.5, 4.3, radius) * (1.0 - smoothstep(5.0, 10.2, radius)) * pow(4.3 / radius, 1.6);
+            if (body > 0.001) {
+                float angle = atan2(dot(hit, across), dot(hit, along));
+                float texture = streaks(angle, radius, time);
+                // Gas coming towards us is brighter and bluer, gas going away is dimmer and redder.
+                float beta = sqrt(0.5 / (radius - 1.0));
+                float towards = dot(normalize(cross(normal, hit)), -normalize(v));
+                float shift = sqrt((1.0 - beta * beta) * (1.0 - 1.0 / radius)) / (1.0 - beta * towards);
+                float3 tint = mix(float3(1.0, 0.66, 0.44), float3(1.0, 0.93, 0.86), smoothstep(0.45, 0.85, shift));
+                tint = mix(tint, float3(0.90, 0.94, 1.0), smoothstep(0.9, 1.25, shift));
+                float dense = body * (0.35 + 1.3 * texture);
+                light += through * tint * dense * 1.55 * pow(shift, 4.6);
+                through *= 1.0 - min(0.42 * dense, 0.8);
+            }
+        }
+        x = next;
+        side = now;
+    }
+    return float4(light, through);
+}
+
+// ---- The ring ----
+
+static float ringShare(float2 d, constant Uniforms &u) {
+    if (u.progress < -1.5) { return 1.0; }
+    float turn = fract(atan2(d.x, -d.y) / (2.0 * M_PI_F) + 1.0);  // from the top, clockwise
+    if (u.progress < 0.0) {
+        float tail = fract(turn - u.time * 0.8);
+        return 0.10 + 0.95 * pow(tail, 3.0);
+    }
+    float soft = 0.006;
+    float lit = smoothstep(u.progress + soft, u.progress - soft, turn) * step(0.0005, u.progress);
+    return mix(0.10, 1.0, u.progress > 0.995 ? 1.0 : lit);
+}
+
+fragment float4 voidFragment(float4 position [[position]], constant Uniforms &u [[buffer(0)]],
+                             texture2d<float> screen [[texture(0)]], texture2d<float> picture [[texture(1)]]) {
+    if (u.shadow < 0.75) { return float4(0.0); }
+    float2 d = (position.xy - u.hole) / u.shadow;
+    float r = length(d);
+    float edge = EINSTEIN * REACH;
+    if (r > edge) { return float4(0.0); }
+
+    // What is behind. Red bends a little less than blue, as through glass.
+    float4 base = behind(screen, picture, d, u.lens, u);
+    if (u.lens > 0.01) {
+        float4 less = behind(screen, picture, d, u.lens * 0.985, u);
+        float4 more = behind(screen, picture, d, u.lens * 1.015, u);
+        base = float4(less.r, base.g, more.b, base.a);
+    }
+    // Fading out where nothing bends any more hides the seam with the real screen.
+    base *= 1.0 - smoothstep(edge * 0.94, edge, r) * u.hasScreen;
+
+    // Light has a harder time getting out the closer it passes. This is what makes the hole read on a white page.
+    float open = mix(0.30, 1.0, smoothstep(0.95, EINSTEIN * 0.95, r));
+    float pixel = 1.0 / u.shadow;
+    float shadow = 1.0 - smoothstep(1.0 - pixel, 1.0 + pixel, r);
+    float keep = mix(1.0, open, min(u.gas + 0.4, 1.0)) * (1.0 - shadow);
+    float3 color = base.rgb * keep;
+    float alpha = 1.0 - (1.0 - base.a) * keep;
+
+    float4 gas = float4(0.0, 0.0, 0.0, 1.0);
+    if (u.gas > 0.01) {
+        gas = disk(d, u.time);
+        gas.rgb *= u.gas * (1.0 + 0.8 * u.flash);
+        gas.w = mix(1.0, gas.w, min(u.gas, 1.0));
+    }
+    color *= gas.w;
+    alpha = 1.0 - (1.0 - alpha) * gas.w;
+
+    float3 warm = float3(1.0, 0.92, 0.80);
+    float off = (r - RING) / 0.128;
+    float share = ringShare(d, u);
+    float3 light = gas.rgb + warm * exp(-off * off) * 4.2 * share * (1.0 + 0.6 * u.flash);
+    light += warm * exp(-abs(r - RING) / 0.42) * step(1.0, r + shadow) * (0.10 + 0.9 * u.flash) * share * (1.0 - shadow);
+
+    // Light adds up like exposure on film: strong light goes white instead of clipping.
+    float3 glow = 1.0 - exp(-light);
+    color = color + glow * (1.0 - color);
+    alpha = 1.0 - (1.0 - alpha) * (1.0 - max(glow.r, max(glow.g, glow.b)));
+    return float4(min(color, alpha), alpha);
 }
 """
