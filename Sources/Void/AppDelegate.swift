@@ -1,0 +1,168 @@
+import AppKit
+import Combine
+import ServiceManagement
+import SwiftUI
+import UserNotifications
+import VoidCore
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNotificationCenterDelegate {
+    private let settings = Settings()
+    private lazy var downloads = DownloadManager { [settings] in settings.folder }
+    private lazy var theVoid = VoidController(settings: settings, downloads: downloads)
+    private lazy var permissions = Permissions(settings: settings)
+    private let drags = DragMonitor()
+    private let popover = NSPopover()
+    private var statusItem: NSStatusItem!
+    private var outsideClicks: Any?
+    private var windows: [String: NSWindow] = [:]
+    private var watches: Set<AnyCancellable> = []
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        BrowserCopy.cleanUp()
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(toggleDropdown)
+        statusItem.button?.setAccessibilityLabel("Void")
+
+        popover.behavior = .applicationDefined // the void has to stay clickable while this is open
+        popover.delegate = self
+        popover.contentViewController = NSHostingController(rootView: DropdownView(settings: settings, downloads: downloads, actions: DropdownActions(
+            chooseFolder: { [weak self] in self?.chooseFolder() },
+            showPermissions: { [weak self] in self?.showPermissions() },
+            setLaunchAtLogin: { on in
+                do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() } catch { NSLog("Void: login item: \(error)") }
+                return SMAppService.mainApp.status == .enabled
+            },
+            launchesAtLogin: { SMAppService.mainApp.status == .enabled })))
+
+        drags.onBegin = { [weak self] screen, app in self?.theVoid.dragBegan(on: screen, from: app) }
+        drags.onEnd = { [weak self] in self?.theVoid.dragEnded() }
+        drags.start()
+
+        downloads.onFinish = { [weak self] record in
+            self?.theVoid.finished(record)
+            self?.notify(record)
+        }
+        // These publish just before the value changes, so the reaction waits for the next turn of the run loop.
+        downloads.objectWillChange.merge(with: settings.objectWillChange).receive(on: RunLoop.main)
+            .sink { [weak self] in self?.refresh() }.store(in: &watches)
+        settings.$size.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.theVoid.sizeChanged() }.store(in: &watches)
+        refresh()
+
+        UNUserNotificationCenter.current().delegate = self
+        NSApp.servicesProvider = self
+        if !settings.welcomeSeen { showWelcome() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !popover.isShown { toggleDropdown() }
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { downloads.cancelAll() }
+
+    private func refresh() {
+        statusItem.button?.image = StatusIcon.image(progress: downloads.overallProgress)
+        statusItem.button?.appearsDisabled = settings.isPaused
+        statusItem.button?.toolTip = settings.isPaused ? "Void is paused" : "Void"
+        theVoid.progressChanged()
+    }
+
+    // MARK: Dropdown
+
+    @objc private func toggleDropdown() {
+        guard let button = statusItem.button else { return }
+        if popover.isShown { return popover.performClose(nil) }
+        NSApp.activate()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
+        theVoid.beginPlacing(on: button.window?.screen)
+        // Clicks in other apps close the dropdown. Clicks on the void are ours, so dragging it keeps the dropdown open.
+        outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.popover.performClose(nil) }
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
+        outsideClicks = nil
+        theVoid.endPlacing()
+    }
+
+    private func chooseFolder() {
+        popover.performClose(nil)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = settings.folder
+        panel.prompt = "Save Here"
+        panel.message = "Choose where Void saves photos and videos."
+        NSApp.activate()
+        if panel.runModal() == .OK, let url = panel.url { settings.folder = url }
+    }
+
+    // MARK: Windows
+
+    private func showWelcome() {
+        present("welcome", title: "Welcome to Void", WelcomeView(permissions: permissions) { [weak self] in
+            guard let self else { return }
+            settings.welcomeSeen = true
+            windows["welcome"]?.close()
+            // Let the first drag be tried straight away, with the void in view.
+            theVoid.beginPlacing(on: NSScreen.main)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                if self?.popover.isShown == false { self?.theVoid.endPlacing() }
+            }
+        })
+    }
+
+    private func showPermissions() {
+        popover.performClose(nil)
+        present("permissions", title: "Void Permissions", PermissionsView(permissions: permissions).padding(24).frame(width: 480))
+    }
+
+    private func present(_ key: String, title: String, _ view: some View) {
+        let window = windows[key] ?? {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.styleMask = [.titled, .closable]
+            window.title = title
+            window.isReleasedWhenClosed = false
+            window.center()
+            windows[key] = window
+            return window
+        }()
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Services menu
+
+    /// "Save with Void" on a link or selected text in any app.
+    @objc func saveWithVoid(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        let text = pasteboard.string(forType: .URL) ?? pasteboard.string(forType: .string) ?? ""
+        guard let link = DropReader.firstLink(in: text) else { return error.pointee = "There is no web link in the selection." }
+        theVoid.swallow(link)
+    }
+
+    // MARK: Notifications
+
+    private func notify(_ record: DownloadRecord) {
+        guard settings.notifies, record.status == .done || record.status == .failed else { return }
+        let content = UNMutableNotificationContent()
+        content.title = record.status == .done ? "Saved" : "Couldn't save"
+        content.subtitle = record.status == .done && !record.isOriginal ? "Not original quality" : ""
+        content.body = record.status == .done ? record.displayName : "\(record.failureReason ?? "The download failed"): \(record.title)"
+        if let path = record.filePath { content.userInfo = ["path": path] }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: record.id.uuidString, content: content, trigger: nil))
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions { [.banner, .list] }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let path = response.notification.request.content.userInfo["path"] as? String else { return }
+        await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+    }
+}
