@@ -1,0 +1,158 @@
+import CoreGraphics
+import simd
+
+/// How the void moves. It has mass: it opens with a little spring, swells as something comes near, leans towards it,
+/// and pulls whatever is let go into a spiral. Knows nothing about windows or graphics, so it can also be played back offline.
+struct VoidScene {
+    enum Stage: Equatable {
+        case hidden, resting, inviting, working
+    }
+
+    struct Uniforms {
+        var screen = SIMD4<Float>(0, 0, 1, 1)
+        var item = SIMD4<Float>(repeating: 0)
+        var view = SIMD2<Float>(1, 1)
+        var hole = SIMD2<Float>(0, 0)
+        var itemWay = SIMD2<Float>(1, 0)
+        var shadow: Float = 0
+        var time: Float = 0
+        var lens: Float = 0
+        var hasScreen: Float = 0
+        var gas: Float = 1
+        var flash: Float = 0
+        var progress: Float = -2
+        var itemShown: Float = 0
+    }
+
+    /// The Einstein ring is 2.7 shadow radii out, and it is what reads as the void's size.
+    static func shadowRadius(diameter: CGFloat) -> Float { Float(diameter) / 2 / 2.7 }
+    /// Room for the whole lens at its largest, leaning included.
+    static func viewSide(diameter: CGFloat) -> CGFloat { (CGFloat(shadowRadius(diameter: diameter)) * 7.4 * 2).rounded() }
+    static let workingShadow: Float = 21
+
+    var stage = Stage.hidden
+    var baseShadow = VoidScene.shadowRadius(diameter: 150)
+    var progress: Double?
+    var hasScreen = false
+    /// Where the dragged item is, in points from the middle of the view with y down.
+    var pointer: SIMD2<Float>?
+    var isCalm = false
+
+    private(set) var shadow: Float = 0
+    private(set) var offset = SIMD2<Float>(0, 0)
+    private var speed: Float = 0
+    private var drift = SIMD2<Float>(0, 0)
+    private var clock: Float = 40
+    private var lens: Float = 0
+    private var gas: Float = 1
+    private var ring: Float = -2
+    private var closeness: Float = 0
+    private var fall: Fall?
+
+    private struct Fall {
+        var start: SIMD2<Float>
+        var half: SIMD2<Float>
+        var elapsed: Float = 0
+        static let length: Float = 0.85
+        static let gone: Float = 0.62 // when the picture passes the horizon
+    }
+
+    var isFalling: Bool { fall != nil }
+    var isGone: Bool { stage == .hidden && shadow < 0.3 }
+
+    /// Something was let go at `point` (points from the middle, y down). `half` is half its size in points.
+    mutating func swallow(from point: SIMD2<Float>, half: SIMD2<Float>) {
+        fall = Fall(start: point, half: half)
+        progress = nil
+    }
+
+    mutating func reset() {
+        let calm = isCalm, base = baseShadow
+        self = VoidScene()
+        isCalm = calm
+        baseShadow = base
+    }
+
+    mutating func step(_ dt: Float) {
+        var near: Float = 0
+        if stage == .inviting, let pointer {
+            let far = baseShadow * 11, close = baseShadow * 1.4
+            let t = simd_clamp((far - simd_length(pointer)) / (far - close), 0, 1)
+            near = t * t * (3 - 2 * t)
+        }
+        if fall != nil { near = 1 }
+        closeness += (near - closeness) * min(dt * 8, 1)
+        clock += dt * (isCalm ? 0.3 : 1) * (1 + 1.5 * closeness)
+
+        var target: Float
+        switch stage {
+        case .hidden: target = 0
+        case .resting: target = baseShadow
+        case .inviting: target = baseShadow * (0.94 + 0.38 * closeness)
+        case .working: target = Self.workingShadow
+        }
+        if var current = fall {
+            current.elapsed += dt
+            // It swells as the picture goes in, then settles.
+            let after = max(current.elapsed - Fall.gone * 0.8, 0)
+            target = baseShadow * (1.32 + 0.22 * max(sin(after * 9), 0))
+            fall = current.elapsed < Fall.length ? current : nil
+        }
+        // Opening springs; collapsing is heavier and never bounces back.
+        let growing = target > shadow
+        let stiffness: Float = growing ? 150 : 95, damping: Float = growing ? 17 : 19.5
+        let steps = 4
+        for _ in 0..<steps {
+            speed += ((target - shadow) * stiffness - speed * damping) * dt / Float(steps)
+            shadow = max(shadow + speed * dt / Float(steps), 0)
+        }
+
+        let ease = min(dt * 7, 1)
+        let bends = hasScreen && stage != .working && stage != .hidden || (fall != nil)
+        lens += ((bends ? 1 : (stage == .hidden ? lens : 0)) - lens) * ease
+        gas += ((stage == .working && fall == nil ? 0.16 : 1) - gas) * ease
+        ring = stage == .working && fall == nil ? Float(progress ?? -1) : -2
+
+        // A slow wander keeps the lens alive; near a dragged item it leans over instead.
+        let wander = isCalm || stage == .working ? 0 : 0.16 * baseShadow * (1 - closeness)
+        var goal = SIMD2(sin(clock * 0.55), sin(clock * 0.83 + 1)) * wander
+        if stage == .inviting, fall == nil, let pointer, simd_length(pointer) > 1 {
+            goal += simd_normalize(pointer) * min(simd_length(pointer) * 0.35, baseShadow * 0.42) * closeness
+        }
+        drift += (goal - drift) * min(dt * 5, 1)
+        offset = drift
+    }
+
+    /// `view` is the size in pixels, `scale` pixels per point, `screen` where the view sits on the display as fractions.
+    func uniforms(view: SIMD2<Float>, scale: Float, screen: SIMD4<Float>) -> Uniforms {
+        var out = Uniforms()
+        out.view = view
+        out.screen = screen
+        out.hole = view / 2 + offset * scale
+        out.shadow = shadow * scale
+        out.time = clock
+        out.lens = lens
+        out.hasScreen = hasScreen && lens > 0.002 ? 1 : 0
+        out.gas = gas
+        out.progress = ring
+        guard let fall, shadow > 1 else { return out }
+
+        // The picture spirals in along a quarter turn, faster and faster, drawn out towards the hole as tides would.
+        let t = min(fall.elapsed / Fall.gone, 1), sunk = t * t * (1.6 - 0.6 * t)
+        let start = (fall.start - offset) / shadow
+        let turn = 1.9 * sunk * sunk, c = cos(turn), s = sin(turn)
+        let at = SIMD2(start.x * c - start.y * s, start.x * s + start.y * c) * (1 - sunk)
+        let size = fall.half / shadow * (1 - 0.86 * sunk)
+        let draw = 1 + 1.5 * sunk * (1 - sunk * 0.4)
+        // The picture starts upright and turns to point at the hole as the pull takes over.
+        let upright = SIMD2<Float>(1, 0)
+        let inward = simd_length(at) > 0.001 ? simd_normalize(at) * (at.x < 0 ? -1 : 1) : upright
+        let lean = min(sunk * 2.2, 1)
+        out.itemWay = simd_normalize(upright * (1 - lean) + inward * lean)
+        out.item = SIMD4(at.x, at.y, size.x * draw, size.y / draw.squareRoot())
+        out.itemShown = 1 - max((t - 0.86) / 0.14, 0)
+        let pulse = (fall.elapsed - Fall.gone * 0.86) / (Fall.length - Fall.gone * 0.86)
+        out.flash = pulse > 0 ? sin(min(pulse, 1) * .pi) : 0
+        return out
+    }
+}
