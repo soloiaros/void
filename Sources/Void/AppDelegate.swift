@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
         popover.behavior = .applicationDefined // the void has to stay clickable while this is open
         popover.delegate = self
-        popover.contentViewController = NSHostingController(rootView: DropdownView(settings: settings, downloads: downloads, actions: DropdownActions(
+        let dropdown = NSHostingController(rootView: DropdownView(settings: settings, downloads: downloads, actions: DropdownActions(
             chooseFolder: { [weak self] in self?.chooseFolder() },
             showPermissions: { [weak self] in self?.showPermissions() },
             setLaunchAtLogin: { on in
@@ -37,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             launchesAtLogin: { SMAppService.mainApp.status == .enabled },
             bendsScreen: { ScreenBehind.isAllowed },
             allowBending: { [weak self] in self?.allowBending() })))
+        dropdown.sizingOptions = .preferredContentSize
+        popover.contentViewController = dropdown
 
         drags.onBegin = { [weak self] screen, app in self?.theVoid.dragBegan(on: screen, from: app) }
         drags.onEnd = { [weak self] in self?.theVoid.dragEnded() }
@@ -78,6 +80,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         guard let button = statusItem.button else { return }
         if popover.isShown { return popover.performClose(nil) }
         NSApp.activate()
+        // Placed at its real size: a popover that grows after it opens slides off the top of the screen.
+        if let content = popover.contentViewController?.view {
+            content.layoutSubtreeIfNeeded()
+            popover.contentSize = content.fittingSize
+        }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         theVoid.beginPlacing(on: button.window?.screen)
