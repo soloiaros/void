@@ -40,9 +40,9 @@ struct DemoScript {
             scene.swallow(from: scene.pointer ?? start, half: half)
         } else if time > 4.5 {
             scene.stage = .hidden
-        } else if time > release + 0.85 {
+        } else if time > release + Double(VoidScene.fallTime) {
             scene.stage = .working
-            scene.progress = time < 3.2 ? nil : min((time - 3.2) / 0.9, 1)
+            scene.progress = time < 3.4 ? nil : min((time - 3.4) / 0.8, 1)
         }
         scene.step(step)
         return held

@@ -96,7 +96,7 @@ final class VoidController {
         }
         let id = downloads.add(payload)
         tracked = id
-        after(0.85) { [weak self] in
+        after(Double(VoidScene.fallTime)) { [weak self] in
             // A small file can be finished before the gulp is.
             guard let self, tracked == id, let record = downloads.record(id) else { return }
             if record.status.isActive { show(.working(downloads.progress[id])) } else { showResult(record) }

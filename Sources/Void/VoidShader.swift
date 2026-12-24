@@ -133,7 +133,7 @@ static float4 disk(float2 d, float time) {
         float now = dot(next, normal);
         if (side * now < 0.0) {
             // Light that has circled more than this is lost in the ring, and would only sparkle.
-            if (++crossings > 2) { break; }
+            if (++crossings > (dot(d, d) < 1.16 ? 1 : 2)) { break; }
             float3 hit = mix(x, next, side / (side - now));
             float radius = length(hit);
             float body = smoothstep(2.5, 3.7, radius) * (1.0 - smoothstep(3.6, 7.8, radius)) * min(pow(3.9 / radius, 1.7), 1.2);
@@ -216,8 +216,8 @@ fragment float4 voidFragment(float4 position [[position]], constant Uniforms &u 
     float3 light = gas.rgb + warm * exp(-off * off) * 4.0 * share * (1.0 + 0.6 * u.flash);
     // Haze close in, and a flare when something goes down.
     float side = 0.5 - 0.5 * dot(d / max(r, 0.01), float2(0.914, -0.407)); // 1 on the side coming towards us
-    float haze = (0.17 + 0.40 * side * side) * u.gas * (1.0 - smoothstep(1.15, 2.6, r)) + (0.16 + 0.9 * u.flash) * exp(-abs(r - RING) / 0.22);
-    light += float3(1.0, 0.89, 0.77) * haze * share * (1.0 - shadow);
+    float haze = (0.17 + 0.40 * side * side) * u.gas * (1.0 - smoothstep(1.15, 2.6, r)) + (0.16 * u.gas + 1.3 * u.flash) * exp(-abs(r - RING) / (0.22 + 0.3 * u.flash));
+    light += float3(1.0, 0.89, 0.77) * haze * (1.0 - shadow);
 
     // Light adds up like exposure on film: strong light goes white instead of clipping.
     float3 glow = 1.0 - exp(-light);

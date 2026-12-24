@@ -30,6 +30,8 @@ struct VoidScene {
     /// Room for the whole lens at its largest, leaning included.
     static func viewSide(diameter: CGFloat) -> CGFloat { (CGFloat(shadowRadius(diameter: diameter)) * 7.4 * 2).rounded() }
     static let workingShadow: Float = 21
+    /// Seconds from letting go until the void has settled again.
+    static let fallTime: Float = 1.05
 
     var stage = Stage.hidden
     var baseShadow = VoidScene.shadowRadius(diameter: 150)
@@ -54,8 +56,8 @@ struct VoidScene {
         var start: SIMD2<Float>
         var half: SIMD2<Float>
         var elapsed: Float = 0
-        static let length: Float = 0.85
-        static let gone: Float = 0.62 // when the picture passes the horizon
+        static let length: Float = VoidScene.fallTime
+        static let gone: Float = 0.80 // when the picture passes the horizon
     }
 
     /// The small progress ring doesn't bend anything, so there is no need to keep watching the screen.
@@ -111,7 +113,7 @@ struct VoidScene {
         let ease = min(dt * 7, 1)
         let bends = hasScreen && stage != .working && stage != .hidden || (fall != nil)
         lens += ((bends ? 1 : (stage == .hidden ? lens : 0)) - lens) * ease
-        gas += ((stage == .working && fall == nil ? 0.16 : 1) - gas) * ease
+        gas += ((stage == .working && fall == nil ? 0 : 1) - gas) * ease
         ring = stage == .working && fall == nil ? Float(progress ?? -1) : -2
 
         // A slow wander keeps the lens alive; near a dragged item it leans over instead.
@@ -152,8 +154,10 @@ struct VoidScene {
         out.itemWay = simd_normalize(upright * (1 - lean) + inward * lean)
         out.item = SIMD4(at.x, at.y, size.x * draw, size.y / draw.squareRoot())
         let hold = min(fall.elapsed / 0.24, 1)
-        out.itemBend = hold * hold * (3 - 2 * hold)
-        out.itemShown = 1 - max((t - 0.86) / 0.14, 0)
+        // The closer it gets, the less room the light has to bend, so the ring it makes closes in on the hole.
+        let closing = simd_clamp((t - 0.42) / 0.58, 0, 1)
+        out.itemBend = hold * hold * (3 - 2 * hold) * (1 - 0.84 * closing * closing * (1.5 - 0.5 * closing))
+        out.itemShown = 1 - max((t - 0.93) / 0.07, 0)
         let pulse = (fall.elapsed - Fall.gone * 0.86) / (Fall.length - Fall.gone * 0.86)
         out.flash = pulse > 0 ? sin(min(pulse, 1) * .pi) : 0
         return out
