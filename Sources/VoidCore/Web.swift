@@ -47,8 +47,22 @@ struct Web: Sendable {
         return Page(url: final, mime: mime, html: String(decoding: data, as: UTF8.self))
     }
 
+    /// Runs a request again after a pause when the site says it is busy.
+    private func patiently<T>(_ body: () async throws -> T) async throws -> T {
+        for pause in [1.0, 2.5] {
+            do { return try await body() } catch let failure as DownloadFailure where failure == .busy {
+                try await Task.sleep(for: .seconds(pause + Double.random(in: 0...0.5)))
+            }
+        }
+        return try await body()
+    }
+
     /// Reads an image's real pixel size, from its first bytes when the server allows it.
     func measure(_ url: URL, referer: URL?) async throws -> ImageInfo {
+        try await patiently { try await measureOnce(url, referer: referer) }
+    }
+
+    private func measureOnce(_ url: URL, referer: URL?) async throws -> ImageInfo {
         for range in ["bytes=0-131071", nil] {
             var request = imageRequest(url, referer: referer)
             if let range { request.setValue(range, forHTTPHeaderField: "Range") }
@@ -66,6 +80,11 @@ struct Web: Sendable {
 
     func download(_ url: URL, referer: URL?, to destination: URL,
                   progress: @escaping @Sendable (Double) -> Void) async throws -> String {
+        try await patiently { try await downloadOnce(url, referer: referer, to: destination, progress: progress) }
+    }
+
+    private func downloadOnce(_ url: URL, referer: URL?, to destination: URL,
+                              progress: @escaping @Sendable (Double) -> Void) async throws -> String {
         let watcher = ProgressWatcher(progress)
         let (temp, response) = try await session.download(for: imageRequest(url, referer: referer), delegate: watcher)
         do {
@@ -100,6 +119,7 @@ struct Web: Sendable {
         case 401, 407: throw DownloadFailure.signIn
         case 403, 451: throw DownloadFailure(.site, "The site refused the download")
         case 404, 410: throw DownloadFailure(.noMedia, "The file is no longer there")
+        case 429, 500, 502, 503, 504: throw DownloadFailure.busy
         default: throw DownloadFailure(.site, "The site answered with error \(http.statusCode)")
         }
     }

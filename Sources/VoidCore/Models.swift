@@ -26,6 +26,8 @@ public struct DownloadFailure: Error, Equatable, Sendable {
 
     public static let protected = DownloadFailure(.protected, "Protected media, can't be saved")
     public static let signIn = DownloadFailure(.signInRequired, "This site needs you to sign in")
+    /// The site is rate-limiting or down, so nothing is known about the file yet.
+    static let busy = DownloadFailure(.site, "The site is busy, try again in a minute")
     public static let noMedia = DownloadFailure(.noMedia, "No photo or video found there")
     public static let missingEngine = DownloadFailure(.missingEngine, "Streaming video needs yt-dlp and ffmpeg")
 }

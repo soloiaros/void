@@ -57,13 +57,15 @@ struct Resolver: Sendable {
         guard !candidates.isEmpty else { throw DownloadFailure.noMedia }
 
         let results = await withTaskGroup(of: (Int, Result<Web.ImageInfo, Error>).self) { group in
+            var out: [Int: Result<Web.ImageInfo, Error>] = [:]
+            // A few at a time: sites answer a burst of requests by refusing them.
             for (index, candidate) in candidates.enumerated() {
+                if index >= 3, let (done, result) = await group.next() { out[done] = result }
                 group.addTask {
                     do { return (index, .success(try await web.measure(candidate.url, referer: page))) }
                     catch { return (index, .failure(error)) }
                 }
             }
-            var out: [Int: Result<Web.ImageInfo, Error>] = [:]
             for await (index, result) in group { out[index] = result }
             return out
         }
@@ -78,8 +80,10 @@ struct Resolver: Sendable {
             throw errors.first(where: Web.isNetworkLoss) ?? errors.first { $0 is DownloadFailure } ?? DownloadFailure.noMedia
         }
         let missedLarger = candidates.indices.contains { index in
-            guard case .failure = results[index], let width = candidates[index].declaredWidth else { return false }
-            return width > best.info.width
+            guard case .failure(let error) = results[index] else { return false }
+            if let width = candidates[index].declaredWidth { return width > best.info.width }
+            // A better guess that was never really answered might exist, so the photo can't be called original.
+            return index < best.index && ((error as? DownloadFailure) == .busy || Web.isNetworkLoss(error))
         }
         let vector = best.info.width == 100_000
         return Resolution(media: .image(candidates[best.index].url), type: .photo, isOriginal: !missedLarger, title: title, page: page,

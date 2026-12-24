@@ -108,6 +108,18 @@ private func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames:
         #expect(record.status == .done && !record.isOriginal)
     }
 
+    @Test func anUncheckedLargerFileIsNotCalledOriginal() async throws {
+        let site = try await TestSite()
+        site["/p-40x30.png"] = .init(type: "image/png", body: picture(40, 30))
+        site["/p.png"] = .init(status: 429)
+        let payload = DropPayload(images: [OfferedImage(url: site.base.appending(path: "p-40x30.png"))])
+        let small = try await run(payload)
+        #expect(small.status == .done && !small.isOriginal)
+        site["/p.png"] = .init(type: "image/png", body: picture(400, 300))
+        let full = try await run(payload)
+        #expect(full.width == 400 && full.isOriginal)
+    }
+
     @Test func findsTheMainPhotoOfALinkedPage() async throws {
         let site = try await TestSite()
         site["/post"] = .init(body: Data(#"""
