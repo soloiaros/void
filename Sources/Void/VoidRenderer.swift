@@ -1,0 +1,114 @@
+import AppKit
+import MetalKit
+
+/// Turns a `VoidScene` into pixels, on screen or into an image.
+final class VoidRenderer {
+    let device: MTLDevice
+    let queue: MTLCommandQueue
+    private let pipeline: MTLRenderPipelineState
+    private let blank: MTLTexture
+    private var screen: MTLTexture?   // the display, with smaller copies for the parts the lens squeezes
+    var item: MTLTexture?
+
+    var hasScreen: Bool { screen != nil }
+
+    init?() {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
+              let blank = device.makeTexture(descriptor: .texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false))
+        else { return nil }
+        do {
+            let library = try device.makeLibrary(source: voidShaderSource, options: nil)
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = library.makeFunction(name: "voidVertex")
+            descriptor.fragmentFunction = library.makeFunction(name: "voidFragment")
+            descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+            pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        } catch {
+            NSLog("Void: the shader did not compile: \(error)")
+            return nil
+        }
+        self.device = device
+        self.queue = queue
+        self.blank = blank
+    }
+
+    /// Takes a new picture of the display. Copying it lets the capture buffer be reused straight away.
+    func look(at picture: MTLTexture, _ buffer: MTLCommandBuffer) {
+        if screen?.width != picture.width || screen?.height != picture.height {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: picture.width,
+                                                                     height: picture.height, mipmapped: true)
+            descriptor.storageMode = .private
+            descriptor.usage = [.shaderRead, .renderTarget]
+            screen = device.makeTexture(descriptor: descriptor)
+        }
+        guard let screen, let blit = buffer.makeBlitCommandEncoder() else { return }
+        blit.copy(from: picture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
+                  sourceSize: MTLSize(width: picture.width, height: picture.height, depth: 1),
+                  to: screen, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
+        blit.generateMipmaps(for: screen)
+        blit.endEncoding()
+    }
+
+    func lookAway() { screen = nil }
+
+    func draw(_ uniforms: VoidScene.Uniforms, _ pass: MTLRenderPassDescriptor, _ buffer: MTLCommandBuffer) {
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        var values = uniforms
+        if screen == nil { values.hasScreen = 0 }
+        if item == nil { values.itemShown = 0 }
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentBytes(&values, length: MemoryLayout<VoidScene.Uniforms>.stride, index: 0)
+        encoder.setFragmentTexture(screen ?? blank, index: 0)
+        encoder.setFragmentTexture(item ?? blank, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+    }
+
+    // MARK: Pictures
+
+    /// Redraws any image as plain premultiplied BGRA, no larger than needed.
+    func texture(from image: CGImage, longest: Int = 512) -> MTLTexture? {
+        let ratio = min(Double(longest) / Double(max(image.width, image.height)), 1)
+        let width = max(Int(Double(image.width) * ratio), 1), height = max(Int(Double(image.height) * ratio), 1)
+        guard let context = Self.context(width, height), let data = context.data else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: data, bytesPerRow: context.bytesPerRow)
+        return texture
+    }
+
+    /// One frame as an image: for the app icon, and for checking the look without a window.
+    func image(_ uniforms: VoidScene.Uniforms) -> CGImage? {
+        let width = Int(uniforms.view.x), height = Int(uniforms.view.y)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderRead]
+        guard let texture = device.makeTexture(descriptor: descriptor), let buffer = queue.makeCommandBuffer(),
+              let context = Self.context(width, height), let data = context.data else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        draw(uniforms, pass, buffer)
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        texture.getBytes(data, bytesPerRow: context.bytesPerRow, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        return context.makeImage()
+    }
+
+    /// Uses a still picture in place of the live screen.
+    func look(at image: CGImage) {
+        guard let texture = texture(from: image, longest: .max), let buffer = queue.makeCommandBuffer() else { return }
+        look(at: texture, buffer)
+        buffer.commit()
+        buffer.waitUntilCompleted()
+    }
+
+    private static func context(_ width: Int, _ height: Int) -> CGContext? {
+        CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                  space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    }
+}
