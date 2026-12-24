@@ -1,0 +1,214 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Network
+import Testing
+import UniformTypeIdentifiers
+@testable import VoidCore
+
+/// A tiny web server, so downloads are tested over real HTTP without touching the internet.
+private final class TestSite: @unchecked Sendable {
+    struct Reply { var status = 200; var type = "text/html"; var body = Data(); var delay = 0.0; var truncated = false }
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "test-site")
+    private var replies: [String: Reply] = [:]
+    private var current = 0
+    private(set) var mostAtOnce = 0
+    private(set) var hits: [String: Int] = [:]
+    var base: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
+
+    init() async throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = { [weak self] in self?.serve($0) }
+        await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+            listener.stateUpdateHandler = { if case .ready = $0 { ready.resume() } }
+            listener.start(queue: queue)
+        }
+    }
+
+    deinit { listener.cancel() }
+
+    subscript(path: String) -> Reply? {
+        get { queue.sync { replies[path] } }
+        set { queue.sync { replies[path] = newValue } }
+    }
+
+    private func serve(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, _, _ in
+            let line = String(decoding: data ?? Data(), as: UTF8.self).split(separator: "\r\n").first ?? ""
+            let path = line.split(separator: " ").dropFirst().first.map { String($0.split(separator: "?")[0]) } ?? "/"
+            let reply = replies[path] ?? Reply(status: 404)
+            hits[path, default: 0] += 1
+            let counts = reply.delay > 0
+            if counts { current += 1; mostAtOnce = max(mostAtOnce, current) }
+            queue.asyncAfter(deadline: .now() + reply.delay) { [self] in
+                if counts { current -= 1 }
+                let length = reply.truncated ? reply.body.count * 2 : reply.body.count
+                var out = Data("HTTP/1.1 \(reply.status) X\r\nContent-Type: \(reply.type)\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n".utf8)
+                out.append(reply.body)
+                connection.send(content: out, completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+    }
+}
+
+private func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1) -> Data {
+    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, frames, nil)!
+    for frame in 0..<frames {
+        context.setFillColor(red: 0.2, green: Double(frame) / 4, blue: 0.7, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+    }
+    CGImageDestinationFinalize(destination)
+    return data as Data
+}
+
+@Suite @MainActor struct DownloadTests {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("void-\(UUID().uuidString)")
+    var folder: URL { root.appendingPathComponent("saved") }
+    var files: [String] { ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted() }
+
+    private func manager() -> DownloadManager { DownloadManager(supportFolder: root.appendingPathComponent("support")) { folder } }
+
+    private func settle(_ manager: DownloadManager) async throws {
+        for _ in 0..<600 where manager.activeCount > 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(manager.activeCount == 0)
+    }
+
+    private func run(_ payload: DropPayload) async throws -> DownloadRecord {
+        let manager = manager()
+        let id = manager.add(payload)
+        try await settle(manager)
+        return try #require(manager.record(id))
+    }
+
+    @Test func savesTheLargestPhotoOffered() async throws {
+        let site = try await TestSite()
+        site["/s.png"] = .init(type: "image/png", body: picture(40, 30))
+        site["/l.png"] = .init(type: "image/png", body: picture(400, 300))
+        let record = try await run(DropPayload(images: [
+            OfferedImage(url: site.base.appending(path: "s.png")), OfferedImage(url: site.base.appending(path: "l.png"), declaredWidth: 400),
+        ], pageTitle: "Holiday"))
+        #expect(record.status == .done && record.width == 400 && record.isOriginal && record.mediaType == .photo)
+        #expect(files.count == 1 && files[0].hasPrefix("127.0.0.1 - Holiday - ") && files[0].hasSuffix(".png"))
+    }
+
+    @Test func marksASmallerCopyAsNotOriginal() async throws {
+        let site = try await TestSite()
+        site["/s.png"] = .init(type: "image/png", body: picture(40, 30))
+        let record = try await run(DropPayload(images: [
+            OfferedImage(url: site.base.appending(path: "s.png")), OfferedImage(url: site.base.appending(path: "gone.png"), declaredWidth: 4000),
+        ]))
+        #expect(record.status == .done && !record.isOriginal)
+    }
+
+    @Test func findsTheMainPhotoOfALinkedPage() async throws {
+        let site = try await TestSite()
+        site["/post"] = .init(body: Data(#"""
+        <title>My Post</title><meta property="og:image" content="/pic-200x100.png">
+        <img src="/logo.png"><img src="/pic-200x100.png" srcset="/pic-200x100.png 200w, /pic-800x400.png 800w">
+        """#.utf8))
+        site["/logo.png"] = .init(type: "image/png", body: picture(2000, 2000))
+        site["/pic-200x100.png"] = .init(type: "image/png", body: picture(200, 100))
+        site["/pic-800x400.png"] = .init(type: "image/png", body: picture(800, 400))
+        let record = try await run(DropPayload(link: site.base.appending(path: "post")))
+        #expect(record.status == .done && record.width == 800 && record.isOriginal)
+        #expect(files.first?.contains("My Post") == true)
+    }
+
+    @Test func animationsKeepTheirFrames() async throws {
+        let site = try await TestSite()
+        site["/a.gif"] = .init(type: "image/gif", body: picture(60, 60, .gif, frames: 3))
+        let record = try await run(DropPayload(images: [OfferedImage(url: site.base.appending(path: "a.gif"))]))
+        #expect(record.mediaType == .animation && files.first?.hasSuffix(".gif") == true)
+    }
+
+    @Test func failuresSayWhyAndLeaveNothingBehind() async throws {
+        let site = try await TestSite()
+        site["/locked.png"] = .init(status: 401)
+        let locked = try await run(DropPayload(images: [OfferedImage(url: site.base.appending(path: "locked.png"))]))
+        #expect(locked.status == .failed && locked.failureKind == .signInRequired && locked.canRetry)
+        site["/empty"] = .init(body: Data("<title>Nothing here</title>".utf8))
+        let empty = try await run(DropPayload(link: site.base.appending(path: "empty")))
+        #expect(empty.status == .failed && empty.failureKind == .noMedia)
+        #expect(files.isEmpty)
+    }
+
+    @Test func aDroppedConnectionIsRetried() async throws {
+        let site = try await TestSite()
+        let whole = picture(300, 300)
+        site["/p.png"] = .init(type: "image/png", body: whole.prefix(whole.count / 2), truncated: true)
+        let job = DownloadJob(web: Web(), engine: nil, payload: DropPayload(images: [OfferedImage(url: site.base.appending(path: "p.png"))]),
+                              destination: folder, date: Date(), retryDelays: [.milliseconds(300), .milliseconds(300), .milliseconds(300)])
+        async let result = job.run { _ in }
+        try await Task.sleep(for: .milliseconds(250))
+        site["/p.png"] = .init(type: "image/png", body: whole)
+        let output = try await result.get()
+        #expect(output.width == 300 && files.count == 1)
+    }
+
+    @Test func threeAtOnceThenInOrder() async throws {
+        let site = try await TestSite()
+        let manager = manager()
+        var order: [String] = []
+        manager.onFinish = { order.append($0.title) }
+        for number in 1...6 {
+            site["/\(number).png"] = .init(type: "image/png", body: picture(20, 20), delay: 0.3)
+            manager.add(DropPayload(images: [OfferedImage(url: site.base.appending(path: "\(number).png"))], pageTitle: "same"))
+        }
+        #expect(manager.records.filter { $0.status == .downloading }.count == 3)
+        #expect(manager.records.filter { $0.status == .queued }.count == 3)
+        try await settle(manager)
+        #expect(site.mostAtOnce <= 3 && order.count == 6)
+        // Same title and date six times over: every file still gets its own name.
+        #expect(files.count == 6 && files.contains { $0.contains("(6)") })
+    }
+
+    @Test func cancelThenRetryUpdatesTheSameEntry() async throws {
+        let site = try await TestSite()
+        site["/slow.png"] = .init(type: "image/png", body: picture(50, 50), delay: 1.5)
+        let manager = manager()
+        let id = manager.add(DropPayload(images: [OfferedImage(url: site.base.appending(path: "slow.png"))]))
+        try await Task.sleep(for: .milliseconds(200))
+        manager.cancel(id)
+        try await settle(manager)
+        #expect(manager.record(id)?.status == .cancelled && files.isEmpty)
+
+        site["/slow.png"] = .init(type: "image/png", body: picture(50, 50))
+        manager.retry(id)
+        try await settle(manager)
+        #expect(manager.records.count == 1 && manager.record(id)?.status == .done && files.count == 1)
+    }
+
+    @Test func historySurvivesARestart() async throws {
+        let site = try await TestSite()
+        site["/p.png"] = .init(type: "image/png", body: picture(50, 50))
+        site["/slow.png"] = .init(type: "image/png", body: picture(50, 50), delay: 3)
+        let first = manager()
+        let done = first.add(DropPayload(images: [OfferedImage(url: site.base.appending(path: "p.png"))]))
+        try await settle(first)
+        let cut = first.add(DropPayload(images: [OfferedImage(url: site.base.appending(path: "slow.png"))]))
+
+        let second = manager()
+        #expect(second.record(done)?.fileExists == true)
+        #expect(second.record(cut)?.failureKind == .interrupted && second.record(cut)?.canRetry == true)
+        second.remove(done)
+        #expect(files.count == 1, "removing an entry keeps its file")
+        second.clearHistory()
+        #expect(manager().records.isEmpty)
+        first.cancelAll()
+    }
+
+    @Test func protectedMediaOffersNoRetry() {
+        var record = DownloadRecord(payload: DropPayload(link: URL(string: "https://a.example")))
+        record.status = .failed
+        record.failureKind = .protected
+        #expect(!record.canRetry)
+    }
+}
