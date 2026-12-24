@@ -11,6 +11,7 @@ final class DragMonitor {
     private let pasteboard = NSPasteboard(name: .drag)
     private var monitors: [Any] = []
     private var countBefore = 0
+    private var pressedAt = NSPoint.zero
     private var lastCheck = 0.0
     private var isDragging = false
     private var watchdog: Timer?
@@ -21,6 +22,7 @@ final class DragMonitor {
         watch(.leftMouseDown) { [weak self] _ in
             guard let self else { return }
             countBefore = pasteboard.changeCount
+            pressedAt = NSEvent.mouseLocation
         }
         watch(.leftMouseDragged) { [weak self] event in self?.moved(event) }
         watch(.leftMouseUp) { [weak self] _ in self?.ended() }
@@ -37,7 +39,7 @@ final class DragMonitor {
         let count = pasteboard.changeCount
         guard count != countBefore, let types = pasteboard.types, !types.isEmpty else { return }
         countBefore = count
-        let app = NSWorkspace.shared.frontmostApplication
+        let app = Self.app(at: pressedAt) ?? NSWorkspace.shared.frontmostApplication
         guard isBrowser(app), DropReader.looksLikeMedia(types) else { return }
 
         isDragging = true
@@ -56,6 +58,19 @@ final class DragMonitor {
         watchdog?.invalidate()
         watchdog = nil
         onEnd?()
+    }
+
+    /// The app whose window the drag started in. That window doesn't have to be the active one.
+    private static func app(at point: NSPoint) -> NSRunningApplication? {
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let spot = CGPoint(x: point.x, y: top - point.y)
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        for window in windows where window[kCGWindowLayer] as? Int == 0 {
+            guard let bounds = window[kCGWindowBounds] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds),
+                  frame.contains(spot), let owner = window[kCGWindowOwnerPID] as? pid_t else { continue }
+            return NSRunningApplication(processIdentifier: owner)
+        }
+        return nil
     }
 
     private func isBrowser(_ app: NSRunningApplication?) -> Bool {
