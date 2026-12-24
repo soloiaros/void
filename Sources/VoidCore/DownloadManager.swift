@@ -256,16 +256,15 @@ struct DownloadJob: Sendable {
                       width: details.width ?? found.width, height: details.height ?? found.height, isOriginal: found.isOriginal)
     }
 
-    /// Two downloads can pick the same free name at the same moment; the move fails for the second, which then tries the next.
+    private static let placing = NSLock()
+
+    /// Picking a free name and moving there happen as one step, so downloads that finish together can't take the same name.
     private func place(_ staged: URL, base: String, ext: String) throws -> URL {
-        for _ in 0..<20 {
+        try Self.placing.withLock {
             let target = FileNaming.freeURL(in: destination, base: base, ext: ext)
-            do {
-                try FileManager.default.moveItem(at: staged, to: target)
-                return target
-            } catch CocoaError.fileWriteFileExists { continue }
+            try FileManager.default.moveItem(at: staged, to: target)
+            return target
         }
-        throw DownloadFailure(.disk, "Void can't write to the download folder")
     }
 
     private func inspect(_ file: URL, found: Resolver.Resolution, mime: String, mediaURL: URL?) throws
