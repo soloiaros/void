@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// Finds and downloads streaming video with yt-dlp, joining picture and sound with ffmpeg.
 /// yt-dlp refuses DRM-protected media, and Void passes that refusal on.
@@ -49,6 +50,8 @@ public struct VideoEngine: Sendable {
         guard parts.contains(where: { ($0["vcodec"] as? String) != "none" }) else {
             throw DownloadFailure(.noMedia, "Only audio was found there")
         }
+        // Some extractors report plain pictures as videos. Those are for the photo path.
+        if let ext = json["ext"] as? String, UTType(filenameExtension: ext)?.conforms(to: .image) == true { throw DownloadFailure.noMedia }
 
         let file = folder.appendingPathComponent("info.json")
         try JSONSerialization.data(withJSONObject: json).write(to: file)
