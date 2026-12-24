@@ -163,6 +163,7 @@ final class VoidController {
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(self.frame(for: frame.size), display: true)
         }
+        canvas.look(behind: self.frame(for: frame.size), on: screen, model.mode)
     }
 
     // MARK: Showing and hiding
@@ -192,6 +193,7 @@ final class VoidController {
         default: panel.ignoresMouseEvents = false
         }
         panel.setFrame(frame(for: size), display: true)
+        canvas.look(behind: panel.frame, on: panel.screen ?? screen, mode)
         canvas.apply(mode)
         panel.orderFrontRegardless()
     }
@@ -297,6 +299,14 @@ final class VoidCanvas: NSView {
         if mode != .hidden, swirl.isPaused { swirl.start() }
     }
 
+    /// Only the open void bends the screen; the small progress ring doesn't need to.
+    func look(behind frame: NSRect, on screen: NSScreen?, _ mode: VoidModel.Mode) {
+        switch mode {
+        case .placing, .inviting, .hovering, .swallowing: if let screen { swirl.behind?.show(frame, on: screen) }
+        default: swirl.behind?.hide()
+        }
+    }
+
     func swallow() { swirl.swallow() }
     func rest() { swirl.stop() }
 
@@ -323,6 +333,7 @@ final class VoidCanvas: NSView {
         guard let grab, let window else { return }
         let mouse = NSEvent.mouseLocation
         window.setFrameOrigin(NSPoint(x: mouse.x - grab.x, y: mouse.y - grab.y))
+        look(behind: window.frame, on: window.screen, model.mode)
     }
 
     override func mouseUp(with event: NSEvent) {
