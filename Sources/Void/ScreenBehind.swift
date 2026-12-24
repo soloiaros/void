@@ -2,67 +2,78 @@ import AppKit
 import Metal
 import ScreenCaptureKit
 
-/// A live picture of the patch of screen behind the void, so the void can bend it.
-/// Optional: it needs the Screen Recording permission. Frames go straight to the graphics card and are never saved or sent.
+/// A live picture of the display behind the void, so the void can bend it. Needs the Screen Recording permission.
+/// Frames go straight to the graphics card and are never saved or sent.
 final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     static var isAllowed: Bool { CGPreflightScreenCaptureAccess() }
 
+    /// Holding on to the sample keeps the capture from writing over it while it is being copied.
+    final class Frame: @unchecked Sendable {
+        let texture: MTLTexture
+        private let sample: CMSampleBuffer
+        init(texture: MTLTexture, sample: CMSampleBuffer) {
+            self.texture = texture
+            self.sample = sample
+        }
+    }
+
     private let device: MTLDevice
-    private let frames = DispatchQueue(label: "app.void.screen")
+    private let frames = DispatchQueue(label: "app.void.screen", qos: .userInteractive)
     private let lock = NSLock()
-    private var latest: MTLTexture?
+    private var latest: Frame?
+    private var isWatching = false
     private var stream: SCStream?
-    private var wanted: NSRect?
-    private var generation = 0
+    private var display: CGDirectDisplayID?
 
     init(device: MTLDevice) { self.device = device }
 
-    var texture: MTLTexture? { lock.withLock { latest } }
-
-    /// Starts, moves or resizes the picture. `frame` is in AppKit screen coordinates.
-    @MainActor func show(_ frame: NSRect, on screen: NSScreen) {
-        guard Self.isAllowed, frame != wanted else { return }
-        wanted = frame
-        generation += 1
-        let current = generation
-        let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-        let configuration = Self.configuration(frame, screen)
-        if let stream {
-            stream.updateConfiguration(configuration) { _ in }
-            return
+    /// The newest frame, once.
+    func take() -> Frame? {
+        lock.withLock {
+            defer { latest = nil }
+            return latest
         }
+    }
+
+    @MainActor func show(_ screen: NSScreen, without window: NSWindow) {
+        let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+        guard Self.isAllowed, let id, id != display else { return }
+        hide()
+        display = id
+        lock.withLock { isWatching = true }
+        let size = CGSize(width: screen.frame.width * screen.backingScaleFactor, height: screen.frame.height * screen.backingScaleFactor)
+        let number = CGWindowID(window.windowNumber)
         Task { @MainActor in
-            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
-                  let display = content.displays.first(where: { $0.displayID == id }), current == generation else { return }
-            // Leaving Void itself out keeps the void from bending its own reflection.
-            let own = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-            let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
-            let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
+                  let target = content.displays.first(where: { $0.displayID == id }), display == id, stream == nil else { return }
+            // Without the void's own window, or it would bend its own reflection.
+            let filter = SCContentFilter(display: target, excludingWindows: content.windows.filter { $0.windowID == number })
+            let stream = SCStream(filter: filter, configuration: Self.configuration(size), delegate: self)
             guard (try? stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)) != nil else { return }
             self.stream = stream
-            do { try await stream.startCapture() } catch { hide() }
-            if current != generation, wanted == nil { try? await stream.stopCapture() }
+            do { try await stream.startCapture() } catch { if self.stream === stream { hide() } }
+            if self.stream !== stream { try? await stream.stopCapture() }
         }
     }
 
     @MainActor func hide() {
-        generation += 1
-        wanted = nil
-        lock.withLock { latest = nil }
-        if let stream { stream.stopCapture { _ in } }
+        display = nil
+        lock.withLock {
+            latest = nil
+            isWatching = false
+        }
+        stream?.stopCapture { _ in }
         stream = nil
     }
 
-    private static func configuration(_ frame: NSRect, _ screen: NSScreen) -> SCStreamConfiguration {
+    private static func configuration(_ size: CGSize) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
-        configuration.sourceRect = CGRect(x: frame.minX - screen.frame.minX, y: screen.frame.maxY - frame.maxY,
-                                          width: frame.width, height: frame.height)
-        configuration.width = Int(frame.width * screen.backingScaleFactor)
-        configuration.height = Int(frame.height * screen.backingScaleFactor)
+        configuration.width = Int(size.width)
+        configuration.height = Int(size.height)
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.colorSpaceName = CGColorSpace.sRGB
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 40)
-        configuration.queueDepth = 4
+        configuration.colorSpaceName = CGColorSpace.displayP3
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        configuration.queueDepth = 5
         configuration.showsCursor = false
         return configuration
     }
@@ -71,9 +82,11 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         guard let surface = sample.imageBuffer.flatMap({ CVPixelBufferGetIOSurface($0)?.takeUnretainedValue() }) else { return }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: IOSurfaceGetWidth(surface),
                                                                  height: IOSurfaceGetHeight(surface), mipmapped: false)
-        let texture = device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0)
-        lock.withLock { latest = texture }
+        guard let texture = device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0) else { return }
+        lock.withLock { if isWatching { latest = Frame(texture: texture, sample: sample) } }
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) { Task { @MainActor in self.hide() } }
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        Task { @MainActor in if self.stream === stream { self.hide() } }
+    }
 }
