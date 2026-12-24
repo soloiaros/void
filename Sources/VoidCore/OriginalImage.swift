@@ -51,30 +51,30 @@ public enum OriginalImage {
                 .compactMap(URL.init(string:))
         }
         if host.hasSuffix("googleusercontent.com") || host.hasSuffix("ggpht.com") {
-            return url(replace(text, #"=[swh]\d+[^/?]*$"#, "=s0"))
+            return parsed(replace(text, #"=[swh]\d+[^/?]*$"#, "=s0"))
         }
         if host == "upload.wikimedia.org" {
-            return url(replace(text, #"/thumb/(.+)/[^/]+$"#, "/$1"))
+            return parsed(replace(text, #"/thumb/(.+)/[^/]+$"#, "/$1"))
         }
         if host == "preview.redd.it" {
-            return url(replace(text, #"^https?://preview\.redd\.it/([^?]+).*$"#, "https://i.redd.it/$1"))
+            return parsed(replace(text, #"^https?://preview\.redd\.it/([^?]+).*$"#, "https://i.redd.it/$1"))
         }
         if host == "i.ytimg.com" || host == "img.youtube.com" {
-            return url(replace(text, #"/(vi|vi_webp)/([^/]+)/.*$"#, "/$1/$2/maxresdefault.jpg"))
+            return parsed(replace(text, #"/(vi|vi_webp)/([^/]+)/.*$"#, "/$1/$2/maxresdefault.jpg"))
         }
         if host == "i.imgur.com" {
-            return url(replace(text, #"/(\w{7})[sbtmlh]\.(\w+)$"#, "/$1.$2"))
+            return parsed(replace(text, #"/(\w{7})[sbtmlh]\.(\w+)$"#, "/$1.$2"))
         }
         if host.hasSuffix("artstation.com") {
             return ["4k", "large"].flatMap { size in
-                self.url(replace(text, #"/(4k|large|medium|small|smaller_square|small_square)/"#, "/\(size)/"))
+                parsed(replace(text, #"/(4k|large|medium|small|smaller_square|small_square)/"#, "/\(size)/"))
             }
         }
         if host.hasSuffix("behance.net") {
-            return url(replace(text, #"/project_modules/[^/]+/"#, "/project_modules/source/"))
+            return parsed(replace(text, #"/project_modules/[^/]+/"#, "/project_modules/source/"))
         }
         if host == "res.cloudinary.com" {
-            return url(replace(text, #"/upload/(?:[^/]*[_,][^/]*/)+(?=v\d+/)"#, "/upload/"))
+            return parsed(replace(text, #"/upload/(?:[^/]*[_,][^/]*/)+(?=v\d+/)"#, "/upload/"))
         }
         return []
     }
@@ -120,7 +120,7 @@ public enum OriginalImage {
         return out == text ? nil : out
     }
 
-    private static func url(_ text: String?) -> [URL] { text.flatMap(URL.init(string:)).map { [$0] } ?? [] }
+    private static func parsed(_ text: String?) -> [URL] { text.flatMap(URL.init(string:)).map { [$0] } ?? [] }
 
     private static func queryValue(_ url: URL, _ name: String) -> String? {
         URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems?.first { $0.name == name }?.value
