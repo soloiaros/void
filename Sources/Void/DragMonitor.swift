@@ -1,0 +1,75 @@
+import AppKit
+import VoidCore
+
+/// Notices when a photo, link or tab starts being dragged in a browser.
+/// It watches mouse movement and the drag pasteboard's type list; the contents are only read after a drop on the void.
+@MainActor
+final class DragMonitor {
+    var onBegin: ((NSScreen, NSRunningApplication?) -> Void)?
+    var onEnd: (() -> Void)?
+
+    private let pasteboard = NSPasteboard(name: .drag)
+    private var monitors: [Any] = []
+    private var countBefore = 0
+    private var lastCheck = 0.0
+    private var isDragging = false
+    private var watchdog: Timer?
+    private lazy var browsers = Self.installedBrowsers()
+
+    func start() {
+        countBefore = pasteboard.changeCount
+        watch(.leftMouseDown) { [weak self] _ in
+            guard let self else { return }
+            countBefore = pasteboard.changeCount
+        }
+        watch(.leftMouseDragged) { [weak self] event in self?.moved(event) }
+        watch(.leftMouseUp) { [weak self] _ in self?.ended() }
+    }
+
+    private func watch(_ mask: NSEvent.EventTypeMask, _ handler: @escaping @MainActor (NSEvent) -> Void) {
+        let monitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { event in MainActor.assumeIsolated { handler(event) } }
+        if let monitor { monitors.append(monitor) }
+    }
+
+    private func moved(_ event: NSEvent) {
+        guard !isDragging, event.timestamp - lastCheck > 0.05 else { return }
+        lastCheck = event.timestamp
+        let count = pasteboard.changeCount
+        guard count != countBefore, let types = pasteboard.types, !types.isEmpty else { return }
+        countBefore = count
+        let app = NSWorkspace.shared.frontmostApplication
+        guard isBrowser(app), DropReader.looksLikeMedia(types) else { return }
+
+        isDragging = true
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
+        onBegin?(screen, app)
+        // Some apps swallow the mouse-up that ends a drag, so the button state is checked as well.
+        watchdog = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { if NSEvent.pressedMouseButtons & 1 == 0 { self?.ended() } }
+        }
+    }
+
+    private func ended() {
+        guard isDragging else { return }
+        isDragging = false
+        watchdog?.invalidate()
+        watchdog = nil
+        onEnd?()
+    }
+
+    private func isBrowser(_ app: NSRunningApplication?) -> Bool {
+        guard let id = app?.bundleIdentifier else { return false }
+        if browsers.contains(id) { return true }
+        browsers = Self.installedBrowsers() // a browser may have been installed since launch
+        return browsers.contains(id)
+    }
+
+    private static func installedBrowsers() -> Set<String> {
+        let apps = NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!)
+        var ids = Set(apps.compactMap { Bundle(url: $0)?.bundleIdentifier })
+        // Test runs may name one more app, so a drag can be tried without a real browser.
+        if let extra = ProcessInfo.processInfo.environment["VOID_EXTRA_BROWSER"], Profile.name != nil { ids.insert(extra) }
+        return ids
+    }
+}
