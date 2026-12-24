@@ -33,8 +33,8 @@ final class Permissions: ObservableObject {
                 state: notifications == .notDetermined ? .notAsked : (notifications == .denied ? .denied : .granted),
                 pane: "com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")"),
         ]
-        rows.append(Row(id: "screen", name: "Screen bending", purpose: "Optional. Lets the void bend what's behind it. Nothing is saved or sent.",
-                        blocked: "The void still works, without the bending.",
+        rows.append(Row(id: "screen", name: "Screen Recording", purpose: "Lets the void bend the screen behind it. Used only while it is open. Nothing is saved or sent.",
+                        blocked: "The void still saves things, but can't bend what's behind it.",
                         state: ScreenBehind.isAllowed ? .granted : (Profile.defaults.bool(forKey: "screenAsked") ? .denied : .notAsked),
                         pane: "com.apple.preference.security?Privacy_ScreenCapture"))
         for browser in BrowserTab.installed() {
