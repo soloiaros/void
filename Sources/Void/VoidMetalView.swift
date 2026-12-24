@@ -45,8 +45,13 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
     }
 
     /// Whether to watch the screen. Only an open void bends it; a long download shouldn't keep recording.
-    func bends(_ wanted: Bool) {
-        if wanted, let window, let screen = window.screen { behind?.show(screen, without: window) } else { behind?.hide() }
+    func bends(_ wanted: Bool, on screen: NSScreen? = nil) {
+        if wanted {
+            if let window, let screen { behind?.show(screen, without: window) }
+        } else {
+            behind?.hide()
+            renderer?.lookAway()
+        }
     }
 
     /// Pulls a picture in from `point`, in points from the middle with y down.
@@ -69,6 +74,7 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
         }
         scene.hasScreen = renderer.hasScreen
         scene.step(step)
+        if scene.hasScreen, scene.isDoneBending { bends(false) }
         guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return buffer.commit() }
         let pixels = SIMD2(Float(drawable.texture.width), Float(drawable.texture.height))
         renderer.draw(scene.uniforms(view: pixels, scale: pixels.x / Float(max(bounds.width, 1)), screen: place), pass, buffer)

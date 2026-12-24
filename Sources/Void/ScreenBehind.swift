@@ -47,7 +47,10 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
                   let target = content.displays.first(where: { $0.displayID == id }), display == id, stream == nil else { return }
             // Without the void's own window, or it would bend its own reflection.
-            let filter = SCContentFilter(display: target, excludingWindows: content.windows.filter { $0.windowID == number })
+            let own = content.windows.filter { $0.windowID == number }
+            let filter = own.isEmpty
+                ? SCContentFilter(display: target, excludingApplications: content.applications.filter { $0.processID == getpid() }, exceptingWindows: [])
+                : SCContentFilter(display: target, excludingWindows: own)
             let stream = SCStream(filter: filter, configuration: Self.configuration(size), delegate: self)
             guard (try? stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)) != nil else { return }
             self.stream = stream

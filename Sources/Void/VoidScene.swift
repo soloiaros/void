@@ -57,8 +57,8 @@ struct VoidScene {
         static let gone: Float = 0.62 // when the picture passes the horizon
     }
 
-    var isFalling: Bool { fall != nil }
-    var isGone: Bool { stage == .hidden && shadow < 0.3 }
+    /// The small progress ring doesn't bend anything, so there is no need to keep watching the screen.
+    var isDoneBending: Bool { stage == .working && fall == nil && lens < 0.01 }
 
     /// Something was let go at `point` (points from the middle, y down). `half` is half its size in points.
     mutating func swallow(from point: SIMD2<Float>, half: SIMD2<Float>) {
