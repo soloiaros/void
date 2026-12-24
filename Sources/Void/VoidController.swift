@@ -16,6 +16,7 @@ final class VoidController {
     private var tracked: UUID?
     private var isPlacing = false
     private var isInviting = false
+    private let gulpSound = NSSound(named: "Bottle")
     private var showing = 0 // changes on every new state, so a late timer can tell it is out of date
 
     init(settings: VoidSettings, downloads: DownloadManager) {
@@ -38,12 +39,16 @@ final class VoidController {
 
     func dragEnded() {
         guard isInviting else { return }
-        // The drop itself arrives around the same moment as the mouse-up; give it time to land first.
-        after(0.35) { [weak self] in
-            guard let self, isInviting else { return }
-            isInviting = false
-            settleDown()
-        }
+        // Released over the void: a drop is on its way, and `dropSessionEnded` follows it however slow the browser is.
+        let isOverVoid = panel.frame.contains(NSEvent.mouseLocation)
+        after(isOverVoid ? 5 : 0.3) { [weak self] in self?.dropSessionEnded() }
+    }
+
+    /// The drag is over for good. If it ended in a drop, `accept` has already moved things on.
+    func dropSessionEnded() {
+        guard isInviting else { return }
+        isInviting = false
+        settleDown()
     }
 
     func hover(_ isOver: Bool) {
@@ -83,7 +88,8 @@ final class VoidController {
     }
 
     private func gulp() {
-        if settings.playsSound { NSSound(named: "Bottle")?.play() }
+        // Waking the audio hardware can take half a second, so it must not hold up the drop.
+        if settings.playsSound, let gulpSound { DispatchQueue.global(qos: .userInitiated).async { gulpSound.play() } }
         show(.swallowing)
         canvas.swallow()
     }
@@ -98,7 +104,7 @@ final class VoidController {
         after(0.5) { [weak self] in
             // A small file can be finished before the gulp is.
             guard let self, tracked == id, let record = downloads.record(id) else { return }
-            if record.status.isActive { show(.working(downloads.progress[id])) } else { finished(record) }
+            if record.status.isActive { show(.working(downloads.progress[id])) } else { showResult(record) }
         }
     }
 
@@ -106,11 +112,20 @@ final class VoidController {
 
     func progressChanged() {
         guard let tracked, case .working = model.mode else { return }
+        guard downloads.record(tracked) != nil else { // removed from the history while it was running
+            self.tracked = nil
+            return hide()
+        }
         model.mode = .working(downloads.progress[tracked])
     }
 
     func finished(_ record: DownloadRecord) {
-        guard record.id == tracked, model.mode != .swallowing || record.status == .cancelled else { return }
+        // While the void is still swallowing, `begin` shows the result once the gulp is over.
+        guard record.id == tracked, model.mode != .swallowing else { return }
+        showResult(record)
+    }
+
+    private func showResult(_ record: DownloadRecord) {
         guard !isInviting, !isPlacing else {
             tracked = nil
             return
@@ -317,6 +332,7 @@ final class VoidCanvas: NSView {
         return .copy
     }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingEnded(_ sender: NSDraggingInfo) { controller?.dropSessionEnded() }
     override func draggingExited(_ sender: NSDraggingInfo?) { controller?.hover(false) }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { controller?.accept(sender) ?? false }
 
