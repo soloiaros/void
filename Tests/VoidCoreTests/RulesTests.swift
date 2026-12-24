@@ -1,0 +1,125 @@
+import AppKit
+import Foundation
+import Testing
+@testable import VoidCore
+
+private func url(_ text: String) -> URL { URL(string: text)! }
+
+@Suite struct NamingTests {
+    @Test func namesFollowThePolicy() {
+        let date = DateComponents(calendar: .current, year: 2026, month: 12, day: 24, hour: 12).date!
+        #expect(FileNaming.baseName(site: "pinterest", title: "Sunset Beach | Pinterest", date: date) == "pinterest - Sunset Beach - 2026-12-24")
+        #expect(FileNaming.baseName(site: "a", title: "one/two: three\n four", date: date) == "a - one-two- three four - 2026-12-24")
+        #expect(FileNaming.baseName(site: "a", title: "  ", date: date) == "a - untitled - 2026-12-24")
+        #expect(FileNaming.baseName(site: "a", title: String(repeating: "é", count: 400), date: date).utf8.count <= 225)
+    }
+
+    @Test func siteNames() {
+        #expect(FileNaming.siteName(url("https://www.pinterest.com/pin/1")) == "pinterest")
+        #expect(FileNaming.siteName(url("https://news.bbc.co.uk/x")) == "bbc")
+        #expect(FileNaming.siteName(url("https://youtu.be/abc")) == "youtube")
+        #expect(FileNaming.siteName(url("http://127.0.0.1:8000/")) == "127.0.0.1")
+    }
+
+    @Test func takenNamesGetANumber() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for expected in ["name.jpg", "name (2).jpg", "name (3).jpg"] {
+            let free = FileNaming.freeURL(in: folder, base: "name", ext: "jpg")
+            #expect(free.lastPathComponent == expected)
+            try Data().write(to: free)
+        }
+    }
+}
+
+@Suite struct OriginalImageTests {
+    @Test(arguments: [
+        ("https://pbs.twimg.com/media/AbC?format=jpg&name=small", "https://pbs.twimg.com/media/AbC?format=jpg&name=orig"),
+        ("https://i.pinimg.com/236x/aa/bb/cc/x.jpg", "https://i.pinimg.com/originals/aa/bb/cc/x.png"),
+        ("https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/F.jpg/300px-F.jpg", "https://upload.wikimedia.org/wikipedia/commons/a/ab/F.jpg"),
+        ("https://preview.redd.it/abc.jpg?width=640&s=1", "https://i.redd.it/abc.jpg"),
+        ("https://lh3.googleusercontent.com/abc=w400-h300-no", "https://lh3.googleusercontent.com/abc=s0"),
+        ("https://blog.example/wp-content/photo-300x200.jpg", "https://blog.example/wp-content/photo.jpg"),
+        ("https://cdn.example/photo_600x.jpg?v=3", "https://cdn.example/photo.jpg?v=3"),
+        ("https://img.example/p.jpg?w=400&q=80&id=7", "https://img.example/p.jpg?id=7"),
+        ("https://site.example/_next/image?url=%2Fpics%2Fa.png&w=640&q=75", "https://site.example/pics/a.png"),
+        ("https://site.example/cdn-cgi/image/width=300/pics/a.png", "https://site.example/pics/a.png"),
+    ])
+    func findsTheFullSizeAddress(given: String, expected: String) {
+        #expect(OriginalImage.guesses(for: url(given)).contains(url(expected)))
+    }
+
+    @Test func leavesPlainAddressesAlone() {
+        #expect(OriginalImage.guesses(for: url("https://a.example/photo.jpg")).isEmpty)
+        #expect(OriginalImage.guesses(for: url("https://a.example/photo.jpg?token=abc")).isEmpty)
+    }
+}
+
+@Suite struct DropTests {
+    @Test func chromePhoto() {
+        let drop = DropReader.read(
+            html: #"<meta charset='utf-8'><img src="https://a.example/s.jpg" srcset="https://a.example/m,1.jpg 800w, https://a.example/l.jpg 1600w" alt="Tom &amp; Ann">"#,
+            address: "https://a.example/s.jpg", name: "s.jpg", page: nil)
+        #expect(drop.isPhoto && drop.link == nil)
+        #expect(drop.images.map(\.url.lastPathComponent) == ["m,1.jpg", "l.jpg", "s.jpg"])
+        #expect(drop.images[1].declaredWidth == 1600)
+        #expect(drop.altText == "Tom & Ann")
+    }
+
+    @Test func videoThumbnailMeansTheVideo() {
+        let html = #"<a href="https://www.youtube.com/watch?v=x"><img src="https://i.ytimg.com/vi/x/hq.jpg"></a>"#
+        #expect(!DropReader.read(html: html, address: nil, name: nil, page: nil).isPhoto)
+        let photo = #"<a href="https://a.example/post/1"><img src="https://a.example/1.jpg"></a>"#
+        #expect(DropReader.read(html: photo, address: nil, name: nil, page: nil).isPhoto)
+    }
+
+    @Test func tabOrLink() {
+        let drop = DropReader.read(html: nil, address: "https://a.example/post", name: "A post", page: nil)
+        #expect(!drop.isPhoto && drop.link == url("https://a.example/post") && drop.pageTitle == "A post")
+        #expect(DropReader.read(html: nil, address: "file:///etc/hosts", name: nil, page: nil).isEmpty)
+        #expect(DropReader.read(html: nil, address: "javascript:alert(1)", name: nil, page: nil).isEmpty)
+    }
+
+    @Test func safariArchiveNamesThePage() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let archive: [String: Any] = ["WebMainResource": [
+            "WebResourceData": Data(#"<img src="/big.jpg" alt="Big">"#.utf8), "WebResourceURL": "https://a.example/gallery"]]
+        pasteboard.declareTypes([DropReader.webArchive, .URL], owner: nil)
+        pasteboard.setData(try PropertyListSerialization.data(fromPropertyList: archive, format: .binary, options: 0), forType: DropReader.webArchive)
+        pasteboard.setString("https://a.example/big.jpg", forType: .URL)
+        #expect(DropReader.looksLikeMedia(pasteboard.types ?? []))
+        let drop = DropReader.read(pasteboard)
+        #expect(drop.page == url("https://a.example/gallery"))
+        #expect(drop.images.map(\.url) == [url("https://a.example/big.jpg")])
+    }
+
+    @Test func selectedTextIsNotMedia() {
+        #expect(!DropReader.looksLikeMedia([.html, .string, .rtf]))
+    }
+}
+
+@Suite struct EngineTests {
+    @Test func readableReasons() {
+        #expect(VideoEngine.failure("ERROR: [x] This video is DRM protected") == .protected)
+        #expect(VideoEngine.failure("ERROR: Sign in to confirm your age") == .signIn)
+        #expect(VideoEngine.failure("ERROR: Unsupported URL: https://a.example") == .noMedia)
+        #expect(VideoEngine.failure("<urlopen error [Errno 8] nodename nor servname provided>").kind == .network)
+    }
+}
+
+@Suite @MainActor struct SettingsTests {
+    @Test func placementSnapsAndPersists() {
+        let suite = "void-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = Settings(defaults: defaults)
+        #expect(settings.anchor == .bottomRight && settings.size == .medium && !settings.isPaused)
+        settings.anchor = VoidAnchor(x: 0.05, y: 0.9).snapped(width: 1400, height: 800)
+        settings.size = .large
+        let reopened = Settings(defaults: defaults)
+        #expect(reopened.anchor == VoidAnchor(x: 0, y: 1) && reopened.size == .large)
+        #expect(VoidAnchor(x: 0.5, y: 0.1).snapped(width: 1400, height: 800) == VoidAnchor(x: 0.5, y: 0))
+    }
+}
