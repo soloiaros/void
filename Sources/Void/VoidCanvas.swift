@@ -60,6 +60,7 @@ final class VoidCanvas: NSView {
     }
 
     func rest() { hole.stop() }
+    func prepare() { hole.prepare() }
 
     // MARK: Following the pointer
 

@@ -24,6 +24,7 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private var isWatching = false
     private var stream: SCStream?
     private var display: CGDirectDisplayID?
+    @MainActor private var filters: [CGDirectDisplayID: SCContentFilter] = [:]
 
     init(device: MTLDevice) { self.device = device }
 
@@ -35,6 +36,20 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         }
     }
 
+    /// Looking up displays and windows takes long enough to notice, so it is done before the void is needed.
+    @MainActor func prepare(without window: NSWindow) async {
+        guard Self.isAllowed else { return }
+        let number = CGWindowID(window.windowNumber)
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) else { return }
+        // Without the void's own window, or it would bend its own reflection.
+        let own = content.windows.filter { $0.windowID == number }
+        let app = content.applications.filter { $0.processID == getpid() }
+        filters = Dictionary(content.displays.map { display in
+            (display.displayID, own.isEmpty ? SCContentFilter(display: display, excludingApplications: app, exceptingWindows: [])
+                                            : SCContentFilter(display: display, excludingWindows: own))
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
     @MainActor func show(_ screen: NSScreen, without window: NSWindow) {
         let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
         guard Self.isAllowed, let id, id != display else { return }
@@ -42,19 +57,16 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         display = id
         lock.withLock { isWatching = true }
         let size = CGSize(width: screen.frame.width * screen.backingScaleFactor, height: screen.frame.height * screen.backingScaleFactor)
-        let number = CGWindowID(window.windowNumber)
         Task { @MainActor in
-            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
-                  let target = content.displays.first(where: { $0.displayID == id }), display == id, stream == nil else { return }
-            // Without the void's own window, or it would bend its own reflection.
-            let own = content.windows.filter { $0.windowID == number }
-            let filter = own.isEmpty
-                ? SCContentFilter(display: target, excludingApplications: content.applications.filter { $0.processID == getpid() }, exceptingWindows: [])
-                : SCContentFilter(display: target, excludingWindows: own)
+            if filters[id] == nil { await prepare(without: window) }
+            guard let filter = filters[id], display == id, stream == nil else { return }
             let stream = SCStream(filter: filter, configuration: Self.configuration(size), delegate: self)
             guard (try? stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)) != nil else { return }
             self.stream = stream
-            do { try await stream.startCapture() } catch { if self.stream === stream { hide() } }
+            do { try await stream.startCapture() } catch {
+                filters[id] = nil // out of date, so look everything up again next time
+                if self.stream === stream { hide() }
+            }
             if self.stream !== stream { try? await stream.stopCapture() }
         }
     }

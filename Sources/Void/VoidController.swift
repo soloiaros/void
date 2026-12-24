@@ -25,6 +25,10 @@ final class VoidController {
         canvas = VoidCanvas(model: model)
         panel = VoidPanel(canvas)
         canvas.controller = self
+        canvas.prepare()
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.canvas.prepare() }
+        }
     }
 
     // MARK: Drags from a browser

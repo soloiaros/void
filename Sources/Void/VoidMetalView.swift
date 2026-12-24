@@ -45,6 +45,12 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
         behind?.hide()
     }
 
+    /// Gets ready to bend the screen, so it starts as soon as the void opens.
+    func prepare() {
+        guard let window, let behind else { return }
+        Task { await behind.prepare(without: window) }
+    }
+
     /// Whether to watch the screen. Only an open void bends it; a long download shouldn't keep recording.
     func bends(_ wanted: Bool, on screen: NSScreen? = nil) {
         if wanted {
@@ -82,7 +88,7 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
         #if DEBUG
         if ProcessInfo.processInfo.environment["VOID_TIMING"] != nil {
             let shadow = scene.shadow, lens = scene.hasScreen
-            buffer.addCompletedHandler { print(String(format: "%.3f %.2f %.1f %d", now, ($0.gpuEndTime - $0.gpuStartTime) * 1000, shadow, lens ? 1 : 0)) }
+            buffer.addCompletedHandler { print(String(format: "%.3f %.2f %.1f %d", CACurrentMediaTime(), ($0.gpuEndTime - $0.gpuStartTime) * 1000, shadow, lens ? 1 : 0)) }
         }
         #endif
         buffer.present(drawable)
