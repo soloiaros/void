@@ -53,8 +53,8 @@ public enum OriginalImage {
         if host.hasSuffix("googleusercontent.com") || host.hasSuffix("ggpht.com") {
             return parsed(replace(text, #"=[swh]\d+[^/?]*$"#, "=s0"))
         }
-        if host == "upload.wikimedia.org" {
-            return parsed(replace(text, #"/thumb/(.+)/[^/]+$"#, "/$1"))
+        if host == "upload.wikimedia.org" || host == "thumb.wikimedia.org" {
+            return parsed(replace(text, #"^https?://[^/]+/(.+?)/thumb/(.+)/[^/]+$"#, "https://upload.wikimedia.org/$1/$2"))
         }
         if host == "preview.redd.it" {
             return parsed(replace(text, #"^https?://preview\.redd\.it/([^?]+).*$"#, "https://i.redd.it/$1"))

@@ -38,6 +38,7 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         ("https://pbs.twimg.com/media/AbC?format=jpg&name=small", "https://pbs.twimg.com/media/AbC?format=jpg&name=orig"),
         ("https://i.pinimg.com/236x/aa/bb/cc/x.jpg", "https://i.pinimg.com/originals/aa/bb/cc/x.png"),
         ("https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/F.jpg/300px-F.jpg", "https://upload.wikimedia.org/wikipedia/commons/a/ab/F.jpg"),
+        ("https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/F.jpg/300px-F.jpg?utm_source=x", "https://upload.wikimedia.org/wikipedia/commons/a/ab/F.jpg"),
         ("https://preview.redd.it/abc.jpg?width=640&s=1", "https://i.redd.it/abc.jpg"),
         ("https://lh3.googleusercontent.com/abc=w400-h300-no", "https://lh3.googleusercontent.com/abc=s0"),
         ("https://blog.example/wp-content/photo-300x200.jpg", "https://blog.example/wp-content/photo.jpg"),

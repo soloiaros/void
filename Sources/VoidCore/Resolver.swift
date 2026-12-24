@@ -209,7 +209,7 @@ struct Resolver: Sendable {
     static func stem(_ url: URL) -> String {
         let last = OriginalImage.guesses(for: url).last ?? url
         return last.deletingPathExtension().lastPathComponent
-            .replacingOccurrences(of: #"([-_@]\d{2,5}(x\d{0,5}|w|px)?)+$"#, with: "", options: .regularExpression).lowercased()
+            .replacingOccurrences(of: #"^\d{2,5}px-|([-_@]\d{2,5}(x\d{0,5}|w|px)?)+$"#, with: "", options: .regularExpression).lowercased()
     }
 }
 
