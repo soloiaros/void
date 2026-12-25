@@ -57,7 +57,7 @@ enum Rendering {
         renderer.item = renderer.texture(from: card)
         var scene = VoidScene()
         let size = CGSize(width: screen.width, height: screen.height)
-        let side = VoidScene.viewSide(diameter: 150, scene.tweaks) * scale, middle = CGPoint(x: size.width * 0.6, y: size.height * 0.5)
+        let side = (VoidScene.viewSide(diameter: 150, scene.tweaks) + 240) * scale, middle = CGPoint(x: size.width * 0.6, y: size.height * 0.5)
         let frame = CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side)
         let place = SIMD4(Float(frame.minX / size.width), Float(frame.minY / size.height), Float(side / size.width), Float(side / size.height))
         scene.hasScreen = true
