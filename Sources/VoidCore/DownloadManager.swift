@@ -354,7 +354,7 @@ struct DownloadJob: Sendable {
 
     static func describe(_ error: Error) -> DownloadFailure {
         if let failure = error as? DownloadFailure { return failure }
-        if Web.isNetworkLoss(error) { return DownloadFailure(.network, "The network connection was lost") }
+        if Web.isNetworkLoss(error) { return DownloadFailure(.network, Web.reason(error)) }
         if let error = error as? CocoaError {
             return DownloadFailure(.disk, error.code == .fileWriteOutOfSpace ? "The disk is full" : "Void can't write to the download folder")
         }

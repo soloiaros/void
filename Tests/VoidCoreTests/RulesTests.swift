@@ -151,6 +151,9 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         #expect(VideoEngine.failure("ERROR: Sign in to confirm your age") == .signIn)
         #expect(VideoEngine.failure("ERROR: Unsupported URL: https://a.example") == .noMedia)
         #expect(VideoEngine.failure("<urlopen error [Errno 8] nodename nor servname provided>").kind == .network)
+        #expect(DownloadJob.describe(URLError(.cannotFindHost)) == DownloadFailure(.network, "That site can't be found"))
+        #expect(DownloadJob.describe(URLError(.timedOut)).message == "The site took too long to answer")
+        #expect(DownloadJob.describe(URLError(.notConnectedToInternet)).message == "The network connection was lost")
     }
 }
 

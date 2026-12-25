@@ -129,6 +129,16 @@ struct Web: Sendable {
         }
     }
 
+    /// What a network failure means to the person who dropped the link.
+    static func reason(_ error: Error) -> String {
+        switch (error as? URLError)?.code {
+        case .cannotFindHost, .dnsLookupFailed: "That site can't be found"
+        case .cannotConnectToHost: "The site can't be reached"
+        case .timedOut: "The site took too long to answer"
+        default: "The network connection was lost"
+        }
+    }
+
     static func isNetworkLoss(_ error: Error) -> Bool {
         if let failure = error as? DownloadFailure { return failure.kind == .network }
         guard let code = (error as? URLError)?.code else { return false }

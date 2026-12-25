@@ -202,6 +202,8 @@ struct Resolver: Sendable {
         if engineFailure?.kind == .protected { throw DownloadFailure.protected }
 
         guard let scan else {
+            // The page's own error tells a missing site from a missing connection.
+            if case .failure(let error) = opened, Web.isNetworkLoss(error) { throw error }
             if let engineFailure, [.signInRequired, .network].contains(engineFailure.kind) { throw engineFailure }
             if case .failure(let error) = opened { throw error }
             throw DownloadFailure.noMedia
