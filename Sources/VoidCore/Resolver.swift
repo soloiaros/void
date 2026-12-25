@@ -266,12 +266,30 @@ struct Resolver: Sendable {
             && !scan.meta("og:type").contains { $0.hasPrefix("video") }
     }
 
+    /// The page's own video first, and of the sizes it comes in, the largest.
     static func videoFiles(_ scan: HTMLScan, base: URL) -> [URL] {
+        var players: [[HTMLScan.Tag]] = []
+        for tag in scan.tags {
+            if tag.name == "video" { players.append(tag["src"] == nil ? [] : [tag]) }
+            if tag.name == "source", tag["src"] != nil { if players.isEmpty { players.append([tag]) } else { players[players.count - 1].append(tag) } }
+        }
+        let files = players.flatMap { player in
+            player.enumerated().sorted { (declaredHeight($0.element), -$0.offset) > (declaredHeight($1.element), -$1.offset) }.map(\.element)
+        }
         let named = scan.meta("og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream")
             + scan.linkedData(type: "VideoObject", key: "contentUrl")
-            + scan.tags.filter { $0.name == "video" || ($0.name == "source" && $0["src"] != nil) }.compactMap { $0["src"] }
+            + files.compactMap { $0["src"] }
         return named.compactMap { HTMLScan.webURL($0, base: base) }
-            .filter { ["mp4", "m4v", "mov", "webm"].contains($0.pathExtension.lowercased()) }
+            .filter { ["mp4", "m4v", "mov", "webm", "ogv"].contains($0.pathExtension.lowercased()) }
+    }
+
+    /// Sites write the size of each version in their own way: height="720", res="720", label="720p", data-width="1280".
+    private static func declaredHeight(_ tag: HTMLScan.Tag) -> Int {
+        guard tag.name == "source" else { return 0 } // on the player itself it is the size of the player
+        func number(_ keys: String...) -> Int? {
+            keys.lazy.compactMap { tag[$0]?.firstMatch(of: #/\d{3,4}/#).flatMap { Int($0.output) } }.first
+        }
+        return number("data-height", "height", "res", "data-res", "size", "label", "title") ?? number("data-width", "width").map { $0 * 9 / 16 } ?? 0
     }
 
     static func isImageFile(_ url: URL) -> Bool {

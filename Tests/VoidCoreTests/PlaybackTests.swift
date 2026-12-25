@@ -113,6 +113,17 @@ import Testing
         #expect(formats.map { ($0["http_headers"] as? [String: String])?["Accept"] } == ["*/*", "video/mp4"] && formats[0]["height"] as? Int == 720)
     }
 
+    @Test func takesTheLargestVersionOfAPagesFirstVideo() {
+        func first(_ html: String) -> String? { Resolver.videoFiles(HTMLScan(html), base: URL(string: "https://a.b/")!).first?.lastPathComponent }
+        #expect(first("""
+        <video poster="p.jpg"><source src="s.webm" data-width="426" data-height="240"><source src="l.webm" data-width="854" data-height="480"><source src="m.mov" data-width="640"></video>
+        <video><source src="other.mp4" height="2160"></video>
+        """) == "l.webm")
+        #expect(first(#"<video><source src="a.mp4" label="360p"><source src="b.mp4" label="1080p"><source src="c.mp4" label="720p"></video>"#) == "b.mp4")
+        #expect(first(#"<video><source src="mp4.mp4" type="video/mp4"><source src="webm.webm" type="video/webm"></video>"#) == "mp4.mp4")
+        #expect(first(#"<video src="own.mp4" height="300"></video>"#) == "own.mp4")
+    }
+
     @Test func onlyRelabelsWhatIsAlreadyFine() throws {
         let hevc = Playback.Contents("Stream #0:0: Video: hevc (Main) (hev1 / 0x31766568), yuv420p(tv), 1920x1080\nStream #0:1: Audio: aac (LC), 44100 Hz")
         let repack = try #require(Playback.arguments(.repack, hevc))
