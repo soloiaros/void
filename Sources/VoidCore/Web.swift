@@ -50,7 +50,26 @@ struct Web: Sendable {
             data.append(byte)
             if data.count >= 6_000_000 { break }
         }
-        return Page(url: final, mime: mime, html: String(decoding: data, as: UTF8.self))
+        return Page(url: final, mime: mime, html: Self.text(data, charset: response.textEncodingName))
+    }
+
+    /// Older sites still use encodings of their own. The server names it, or else the page does.
+    static func text(_ data: Data, charset: String?) -> String {
+        let named = charset ?? String(decoding: data.prefix(2048), as: UTF8.self)
+            .firstMatch(of: #/charset\s*=\s*["']?\s*([A-Za-z0-9_:\-]+)/#.ignoresCase()).map { String($0.1) }
+        guard let named = named?.lowercased() else { return String(decoding: data, as: UTF8.self) }
+        // Browsers read these names as the larger set that sites really use.
+        let wider = ["iso-8859-1": "windows-1252", "us-ascii": "windows-1252", "gb2312": "gb18030", "gbk": "gb18030",
+                     "shift_jis": "windows-31j", "euc-kr": "windows-949"][named] ?? named
+        let found = CFStringConvertIANACharSetNameToEncoding(wider as CFString)
+        guard found != kCFStringEncodingInvalidId else { return String(decoding: data, as: UTF8.self) }
+        let encoding = CFStringConvertEncodingToNSStringEncoding(found)
+        guard encoding != String.Encoding.utf8.rawValue else { return String(decoding: data, as: UTF8.self) }
+        var text: NSString?
+        NSString.stringEncoding(for: data, encodingOptions: [
+            .suggestedEncodingsKey: [encoding], .useOnlySuggestedEncodingsKey: true, .allowLossyKey: true,
+        ], convertedString: &text, usedLossyConversion: nil)
+        return text as String? ?? String(decoding: data, as: UTF8.self)
     }
 
     /// Runs a request again after a pause when the site says it is busy.

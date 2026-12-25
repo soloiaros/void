@@ -211,6 +211,30 @@ func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1
         #expect(gated.title == "Alt")
     }
 
+    @Test func titlesInOlderEncodingsAreReadable() async throws {
+        func bytes(_ text: String, _ name: String) -> Data {
+            let encoding = CFStringConvertEncodingToNSStringEncoding(CFStringConvertIANACharSetNameToEncoding(name as CFString))
+            return text.data(using: String.Encoding(rawValue: encoding))!
+        }
+        let russian = "<title>Чёрная дыра</title><img src='/p.png'>"
+        #expect(Web.text(bytes(russian, "windows-1251"), charset: "windows-1251") == russian)
+        let japanese = "<meta charset=\"Shift_JIS\"><title>砂丘①</title>"
+        #expect(Web.text(bytes(japanese, "windows-31j"), charset: nil) == japanese)
+        let korean = "<meta http-equiv='Content-Type' content='text/html; charset=euc-kr'><title>검은 구멍</title>"
+        #expect(Web.text(bytes(korean, "euc-kr"), charset: nil) == korean)
+        #expect(Web.text(Data("<title>Café – ☕️</title>".utf8), charset: nil) == "<title>Café – ☕️</title>")
+        #expect(Web.text(bytes("“Café”", "windows-1252"), charset: "iso-8859-1") == "“Café”")
+        #expect(Web.text(Data("Café".utf8), charset: "made-up") == "Café")
+        // One broken byte must not spoil the rest.
+        #expect(Web.text(bytes(japanese, "windows-31j") + Data([0x81]), charset: nil).contains("砂丘"))
+
+        let site = try await TestSite()
+        site["/p.png"] = .init(type: "image/png", body: picture(400, 300))
+        site["/page"] = .init(type: "text/html; charset=windows-1251", body: bytes(russian, "windows-1251"))
+        let record = try await run(DropPayload(link: site.base.appending(path: "page")))
+        #expect(record.status == .done && record.displayName.contains("Чёрная дыра"))
+    }
+
     @Test func animationsKeepTheirFrames() async throws {
         let site = try await TestSite()
         site["/a.gif"] = .init(type: "image/gif", body: picture(60, 60, .gif, frames: 3))
