@@ -20,6 +20,8 @@ app="$out/Void.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/Void"
+# Leaves out the notes for debuggers. They list where every source file is on this Mac, user name included.
+strip -S "$app/Contents/MacOS/Void"
 cp Support/Info.plist "$app/Contents/Info.plist"
 # Names the build, so copied shader settings say where they came from. A plus means it had changes that weren't committed.
 if commit="$(git rev-parse --short HEAD 2>/dev/null)"; then
