@@ -32,6 +32,7 @@ import Testing
         ("deep.webm", ["-c:v", "libvpx-vp9", "-profile:v", "2", "-pix_fmt", "yuv420p10le", "-c:a", "libopus"]),
         ("hev1.mp4", ["-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hev1", "-pix_fmt", "yuv420p", "-c:a", "aac"]),
         ("h264.mkv", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]),
+        ("song.mp4", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "libmp3lame"]),
     ])
     func becomesPlayable(name: String, options: [String]) async throws {
         let file = try await sample(name, options)

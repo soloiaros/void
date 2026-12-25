@@ -6,18 +6,20 @@ struct Playback: Sendable {
     let ffmpeg: URL
 
     /// Whether macOS itself can play everything in it. That depends on the Mac, so it is asked instead of guessed.
-    static func plays(_ file: URL) async -> Bool {
+    /// It doesn't mention sound it can't play, so say when there should be some.
+    static func plays(_ file: URL, withSound: Bool = false) async -> Bool {
         let asset = AVURLAsset(url: file)
         guard (try? await asset.load(.isPlayable)) == true, let tracks = try? await asset.load(.tracks) else { return false }
         let media = tracks.filter { [.video, .audio].contains($0.mediaType) }
         guard media.contains(where: { $0.mediaType == .video }) else { return false }
+        if withSound, !media.contains(where: { $0.mediaType == .audio }) { return false }
         for track in media where (try? await track.load(.isDecodable)) != true { return false }
         return true
     }
 
     /// Formats macOS may not play, going by what a site says about them. Only for guessing how long a download will take.
     static func mayNeedConverting(codecs: [String]) -> Bool {
-        codecs.contains { codec in ["vp8", "vp08", "vp9", "vp09", "av01", "av1", "opus", "vorbis", "theora"].contains { codec.lowercased().hasPrefix($0) } }
+        codecs.contains { codec in ["vp8", "vp08", "vp9", "vp09", "av01", "av1", "opus", "vorbis", "theora", "mp3"].contains { codec.lowercased().hasPrefix($0) } }
     }
     static func mayNeedConverting(ext: String) -> Bool { ["webm", "mkv", "ogv", "ogg", "flv", "avi", "wmv", "ts"].contains(ext.lowercased()) }
 
@@ -76,7 +78,7 @@ struct Playback: Sendable {
             out += ["-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p"]
         }
         if way != .repack, contents.hasOddSides { out += ["-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2"] }
-        if let audio = contents.audio { out += ["aac", "mp3", "alac"].contains(audio) ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "256k"] }
+        if let audio = contents.audio { out += ["aac", "alac"].contains(audio) ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "256k"] }
         return out + ["-movflags", "+faststart", "-f", "mp4"]
     }
 
@@ -87,8 +89,9 @@ struct Playback: Sendable {
     }
 
     func madePlayable(_ file: URL, in folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> Result {
-        if await Self.plays(file) { return .fine }
         let contents = try await contents(of: file)
+        let hasSound = contents.audio != nil
+        if await Self.plays(file, withSound: hasSound) { return .fine }
         // Not a video at all, whatever the site called it. Better to say so than to leave a file that opens nowhere.
         guard contents.video != nil else { throw contents.audio == nil ? DownloadFailure(.site, "The site sent a damaged video") : DownloadFailure.audioOnly }
         for (index, way) in Way.allCases.enumerated() {
@@ -100,7 +103,7 @@ struct Playback: Sendable {
                     progress(min(max(done / 1_000_000 / whole, 0), 1))
                 }
             }
-            if result.status == 0, await Self.plays(out) { return .converted(out) }
+            if result.status == 0, await Self.plays(out, withSound: hasSound) { return .converted(out) }
             try? FileManager.default.removeItem(at: out)
             if result.errors.lowercased().contains("no space left") { throw DownloadFailure(.disk, "The disk is full") }
         }
