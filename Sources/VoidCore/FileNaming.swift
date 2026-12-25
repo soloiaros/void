@@ -61,9 +61,12 @@ public enum FileNaming {
     static func stripSiteSuffix(_ title: String, site: String) -> String {
         for separator in [" | ", " - ", " – ", " — ", " · ", " / "] {
             guard let range = title.range(of: separator, options: .backwards) else { continue }
-            let tail = title[range.upperBound...].lowercased().replacingOccurrences(of: " ", with: "")
+            let words = title[range.upperBound...].lowercased().split(separator: " ")
+            let tail = words.joined()
             let head = title[..<range.lowerBound]
-            if !head.isEmpty, tail == site.lowercased() || tail.hasPrefix(site.lowercased() + ".") {
+            // Also "YouTube Music" and "Wikimedia Commons", but not a sentence that starts with the site's name.
+            let isSite = tail == site.lowercased() || tail.hasPrefix(site.lowercased() + ".") || words.count == 2 && words[0] == site.lowercased()
+            if !head.isEmpty, isSite {
                 return String(head)
             }
         }

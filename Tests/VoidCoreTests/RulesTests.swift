@@ -9,6 +9,8 @@ private func url(_ text: String) -> URL { URL(string: text)! }
     @Test func namesFollowThePolicy() {
         let date = DateComponents(calendar: .current, year: 2026, month: 12, day: 24, hour: 12).date!
         #expect(FileNaming.baseName(site: "pinterest", title: "Sunset Beach | Pinterest", date: date) == "pinterest - Sunset Beach - 2026-12-24")
+        #expect(FileNaming.stripSiteSuffix("Dunes.JPG - Wikimedia Commons", site: "wikimedia") == "Dunes.JPG")
+        #expect(FileNaming.stripSiteSuffix("Boards - Pinterest is down again", site: "pinterest") == "Boards - Pinterest is down again")
         #expect(FileNaming.baseName(site: "a", title: "one/two: three\n four", date: date) == "a - one-two- three four - 2026-12-24")
         #expect(FileNaming.baseName(site: "a", title: "  ", date: date) == "a - untitled - 2026-12-24")
         #expect(FileNaming.baseName(site: "a", title: String(repeating: "é", count: 400), date: date).utf8.count <= 225)
@@ -114,6 +116,18 @@ private func url(_ text: String) -> URL { URL(string: text)! }
             let same = DropReader.read(board, firstAddress: first)
             #expect(same.isPhoto && same.images.map(\.url) == [url(photo)])
         }
+    }
+
+    @Test func anArticleWithClipsIsAboutItsPhoto() {
+        func clip(_ several: Bool) -> VideoEngine.Info {
+            VideoEngine.Info(file: url("file:///x"), title: nil, page: nil, isGeneric: true, isOneOfSeveral: several, width: nil, height: nil, isOriginal: true, weights: [1])
+        }
+        let article = HTMLScan(#"<meta property="og:type" content="website"><meta property="og:image" content="https://a.example/1.jpg">"#)
+        #expect(Resolver.isAboutAPhoto(article, clip: clip(true)))
+        #expect(!Resolver.isAboutAPhoto(article, clip: clip(false)))
+        #expect(!Resolver.isAboutAPhoto(HTMLScan("<title>Clips</title>"), clip: clip(true)))
+        let video = HTMLScan(#"<meta property="og:image" content="https://a.example/1.jpg"><meta property="og:video" content="https://a.example/1.mp4">"#)
+        #expect(!Resolver.isAboutAPhoto(video, clip: clip(true)))
     }
 
     @Test func imageSearchLinks() {

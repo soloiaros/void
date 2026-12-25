@@ -26,6 +26,8 @@ public struct VideoEngine: Sendable {
         let title: String?
         let page: URL?
         let isGeneric: Bool
+        /// The first of several clips found lying around on an ordinary page, rather than the video a page is about.
+        var isOneOfSeveral = false
         let width: Int?
         let height: Int?
         let isOriginal: Bool
@@ -39,6 +41,8 @@ public struct VideoEngine: Sendable {
         ], environment: environment).run()
         guard result.status == 0 else { throw Self.failure(result.errors) }
         guard var json = try? JSONSerialization.jsonObject(with: result.output) as? [String: Any] else { throw DownloadFailure.noMedia }
+        let isOrdinaryPage = json["extractor_key"] as? String == "Generic"
+        let count = json["playlist_count"] as? Int ?? 1
         if let entries = json["entries"] as? [[String: Any]] {
             guard let first = entries.first else { throw DownloadFailure.noMedia }
             json = first
@@ -64,7 +68,8 @@ public struct VideoEngine: Sendable {
         return Info(
             file: file, title: json["title"] as? String,
             page: (json["webpage_url"] as? String).flatMap(URL.init(string:)),
-            isGeneric: (json["extractor_key"] as? String) == "Generic",
+            isGeneric: ["Generic", "HTML5MediaEmbed"].contains(json["extractor_key"] as? String),
+            isOneOfSeveral: isOrdinaryPage && count > 1,
             width: json["width"] as? Int, height: height,
             isOriginal: height == nil || tallest == nil || height! >= tallest!, weights: weights)
     }

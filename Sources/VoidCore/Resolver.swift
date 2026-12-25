@@ -186,7 +186,14 @@ struct Resolver: Sendable {
         } catch { found = .failure(error) }
         try Task.checkCancellation()
 
-        if case .success(let info) = found { return stream(info, pageTitle: title, link: link) }
+        if case .success(let info) = found {
+            if let scan, Self.isAboutAPhoto(scan, clip: info) {
+                do { return try await mainPhoto(scan, base: base, title: title) } catch {
+                    if error is CancellationError || Web.isNetworkLoss(error) { throw error }
+                }
+            }
+            return stream(info, pageTitle: title, link: link)
+        }
         guard case .failure(let engineError) = found else { throw DownloadFailure.noMedia }
         let engineFailure = engineError as? DownloadFailure
         // Falling back to a preview picture would hide the real answer for these.
@@ -246,6 +253,13 @@ struct Resolver: Sendable {
         // With nothing but the preview picture to go on, there may well be a larger file that the page didn't reveal.
         if case .image(let chosen) = result.media, chosen == main, same.isEmpty { result.isOriginal = false }
         return result
+    }
+
+    /// An article with a few clips in it names a photo as its main picture, and no video.
+    static func isAboutAPhoto(_ scan: HTMLScan, clip: VideoEngine.Info) -> Bool {
+        clip.isOneOfSeveral && !scan.meta("og:image", "og:image:url", "twitter:image").isEmpty
+            && scan.meta("og:video", "og:video:url", "og:video:secure_url", "twitter:player").isEmpty
+            && !scan.meta("og:type").contains { $0.hasPrefix("video") }
     }
 
     static func videoFiles(_ scan: HTMLScan, base: URL) -> [URL] {
