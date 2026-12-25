@@ -155,6 +155,14 @@ private func url(_ text: String) -> URL { URL(string: text)! }
 }
 
 @Suite struct EngineTests {
+    @Test func aSongIsNotItsCover() {
+        let sound: [[String: Any]] = [["vcodec": "none", "acodec": "mp3"]], video: [[String: Any]] = [["vcodec": "h264"], ["vcodec": "none"]]
+        #expect(VideoEngine.withoutPicture(sound, from: "Soundcloud") == .audioOnly)
+        #expect(VideoEngine.withoutPicture(sound, from: "Generic") == .noMedia, "an article with a recording still has its photo")
+        #expect(VideoEngine.withoutPicture(video, from: "Youtube") == nil)
+        #expect(VideoEngine.withoutPicture([["ext": "mp4"]], from: "Generic") == nil, "an unknown picture track counts as one")
+    }
+
     @Test func readableReasons() {
         #expect(VideoEngine.failure("ERROR: [x] This video is DRM protected") == .protected)
         #expect(VideoEngine.failure("ERROR: Sign in to confirm your age") == .signIn)

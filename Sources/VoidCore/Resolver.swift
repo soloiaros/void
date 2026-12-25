@@ -199,7 +199,7 @@ struct Resolver: Sendable {
         guard case .failure(let engineError) = found else { throw DownloadFailure.noMedia }
         let engineFailure = engineError as? DownloadFailure
         // Falling back to a preview picture would hide the real answer for these.
-        if engineFailure?.kind == .protected { throw DownloadFailure.protected }
+        if let engineFailure, engineFailure.kind == .protected || engineFailure == .audioOnly { throw engineFailure }
 
         guard let scan else {
             // The page's own error tells a missing site from a missing connection.

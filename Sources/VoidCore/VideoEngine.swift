@@ -51,9 +51,7 @@ public struct VideoEngine: Sendable {
         let all = json["formats"] as? [[String: Any]] ?? []
         if json["_has_drm"] as? Bool == true, json["requested_formats"] == nil, json["url"] == nil { throw DownloadFailure.protected }
         let parts = json["requested_formats"] as? [[String: Any]] ?? [json]
-        guard parts.contains(where: { ($0["vcodec"] as? String) != "none" }) else {
-            throw DownloadFailure(.noMedia, "Only audio was found there")
-        }
+        if let failure = Self.withoutPicture(parts, from: json["extractor_key"] as? String) { throw failure }
         // Some extractors report plain pictures as videos. Those are for the photo path.
         if let ext = json["ext"] as? String, UTType(filenameExtension: ext)?.conforms(to: .image) == true { throw DownloadFailure.noMedia }
 
@@ -68,11 +66,19 @@ public struct VideoEngine: Sendable {
         return Info(
             file: file, title: json["title"] as? String,
             page: (json["webpage_url"] as? String).flatMap(URL.init(string:)),
-            isGeneric: ["Generic", "HTML5MediaEmbed"].contains(json["extractor_key"] as? String),
+            isGeneric: Self.isGeneric(json["extractor_key"] as? String),
             isOneOfSeveral: isOrdinaryPage && count > 1,
             width: json["width"] as? Int, height: height,
             isOriginal: height == nil || tallest == nil || height! >= tallest!, weights: weights)
     }
+
+    /// On a site for music, only having sound is the answer. On an ordinary page it is a clip next to whatever the page is about.
+    static func withoutPicture(_ parts: [[String: Any]], from extractor: String?) -> DownloadFailure? {
+        guard !parts.contains(where: { ($0["vcodec"] as? String) != "none" }) else { return nil }
+        return isGeneric(extractor) ? .noMedia : .audioOnly
+    }
+
+    private static func isGeneric(_ extractor: String?) -> Bool { ["Generic", "HTML5MediaEmbed"].contains(extractor) }
 
     func download(_ info: Info, folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         if info.weights.count > 1, ffmpeg == nil { throw DownloadFailure.missingEngine }

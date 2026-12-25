@@ -33,6 +33,8 @@ public struct DownloadFailure: Error, Equatable, Sendable {
     static let photoPost = DownloadFailure(.noMedia, "No video in that post. For a photo, drag the photo itself")
     /// The site answered with a check that only a browser can pass. Void doesn't try to get around it.
     static let browserOnly = DownloadFailure(.site, "This site only opens in a browser. Drag the photo itself")
+    /// A page about a song or a podcast. Its cover picture isn't what was asked for, and Void doesn't save audio.
+    static let audioOnly = DownloadFailure(.noMedia, "Only audio was found there")
     public static let missingEngine = DownloadFailure(.missingEngine, "Streaming video needs yt-dlp and ffmpeg")
 }
 
