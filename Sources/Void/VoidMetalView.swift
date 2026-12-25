@@ -74,28 +74,25 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         onFrame?()
+        guard let renderer, let layer = layer as? CAMetalLayer, renderer.start() else { return }
         let now = CACurrentMediaTime()
         let step = Float(min(now - lastFrame, 0.05))
         lastFrame = now
-        guard let renderer, let buffer = renderer.queue.makeCommandBuffer() else { return }
-        if let frame = behind?.take() {
-            renderer.look(at: frame.texture, buffer)
-            buffer.addCompletedHandler { _ in withExtendedLifetime(frame) {} }
-        }
-        scene.hasScreen = renderer.hasScreen
+        let frame = behind?.take()
+        scene.hasScreen = renderer.hasScreen || frame != nil
         scene.step(step)
-        if scene.hasScreen, scene.isDoneBending { bends(false) }
-        guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return buffer.commit() }
-        let pixels = SIMD2(Float(drawable.texture.width), Float(drawable.texture.height))
-        renderer.draw(scene.uniforms(view: pixels, scale: pixels.x / Float(max(bounds.width, 1)), screen: place), scene.tweaks, pass, buffer)
+        let pixels = SIMD2(Float(drawableSize.width), Float(drawableSize.height))
+        guard pixels.x > 1, pixels.y > 1 else { return renderer.skip() }
+        let uniforms = scene.uniforms(view: pixels, scale: pixels.x / Float(max(bounds.width, 1)), screen: place)
+        var done: (@Sendable (MTLCommandBuffer) -> Void)?
         #if DEBUG
         if ProcessInfo.processInfo.environment["VOID_TIMING"] != nil {
             let shadow = scene.shadow, lens = scene.hasScreen
-            buffer.addCompletedHandler { print(String(format: "%.3f %.2f %.1f %d", CACurrentMediaTime(), ($0.gpuEndTime - $0.gpuStartTime) * 1000, shadow, lens ? 1 : 0)) }
+            done = { print(String(format: "%.3f %.2f %.1f %d", CACurrentMediaTime(), ($0.gpuEndTime - $0.gpuStartTime) * 1000, shadow, lens ? 1 : 0)) }
         }
         #endif
-        buffer.present(drawable)
-        buffer.commit()
+        renderer.present(on: layer, uniforms, scene.tweaks, seeing: frame, done: done)
+        if scene.hasScreen, scene.isDoneBending { bends(false) }
     }
 
     /// Where this view sits on its display, as fractions from the top left.
