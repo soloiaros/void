@@ -113,6 +113,25 @@ import Testing
         #expect(formats.map { ($0["http_headers"] as? [String: String])?["Accept"] } == ["*/*", "video/mp4"] && formats[0]["height"] as? Int == 720)
     }
 
+    @Test("Of several versions, picks the largest, then one that plays", .enabled(if: VideoEngine.locate() != nil)) func picksTheLargest() async throws {
+        let engine = try #require(VideoEngine.locate())
+        func version(_ id: String, _ height: Int, _ codec: String, _ rate: Double) -> [String: Any] {
+            ["format_id": id, "url": "https://a.b/\(id).mp4", "ext": "mp4", "protocol": "https", "width": height * 16 / 9, "height": height,
+             "tbr": rate, "vcodec": codec, "acodec": "mp4a.40.2"]
+        }
+        func choice(_ versions: [[String: Any]]) async throws -> String {
+            let info: [String: Any] = ["id": "1", "title": "t", "extractor": "test", "extractor_key": "Test", "webpage_url": "https://a.b/", "formats": versions]
+            let file = folder.appendingPathComponent("\(UUID().uuidString).json")
+            try JSONSerialization.data(withJSONObject: info).write(to: file)
+            let result = try await ChildProcess(engine.ytdlp, engine.common + ["--load-info-json", file.path, "--format", engine.format, "--print", "%(format_id)s"],
+                                                environment: ["PATH": "/usr/bin:/bin"]).run()
+            #expect(result.status == 0, "\(result.errors)")
+            return String(decoding: result.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        #expect(try await choice([version("tall", 2160, "vp09.00.51.08", 4000), version("dense", 1080, "avc1.640032", 9000)]) == "tall")
+        #expect(try await choice([version("plays", 1080, "avc1.640032", 4000), version("doesNot", 1080, "vp09.00.40.08", 6000), version("neither", 1080, "av01.0.08M.08", 5000)]) == "plays")
+    }
+
     @Test func aPageAboutAPictureIsNotAboutAVideo() {
         let gif = VideoEngine.picture(["ext": "gif", "url": "https://a.b/earth.gif", "title": "Earth"])
         #expect(gif == VideoEngine.Picture(url: URL(string: "https://a.b/earth.gif")!))

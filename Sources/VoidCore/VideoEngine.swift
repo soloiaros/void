@@ -125,11 +125,12 @@ public struct VideoEngine: Sendable {
     }
 
     /// Best picture plus best sound, joined without re-encoding.
-    private let format = "bv*+ba/b"
+    let format = "bv*+ba/b"
 
-    private var common: [String] {
+    var common: [String] {
         var out = ["--ignore-config", "--no-warnings", "--no-cache-dir", "--socket-timeout", "20", "--retries", "3",
                    // Resolution decides; between equal resolutions prefer the one a Mac plays as it is.
+                   // Not the bitrate: sites get it wrong. X calls a 1.5 Mbps file 10 Mbps.
                    "--format-sort", "res,fps,vcodec:h265,acodec:aac,ext"]
         if let ffmpeg { out += ["--ffmpeg-location", ffmpeg.path] }
         return out
