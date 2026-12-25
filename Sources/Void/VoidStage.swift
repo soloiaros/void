@@ -39,7 +39,7 @@ class VoidStage: NSView, MTKViewDelegate {
         item.contents = card
         item.bounds = CGRect(origin: .zero, size: size)
         self.hole = hole
-        let side = CGFloat(scene.baseShadow) * 15
+        let side = VoidScene.viewSide(diameter: CGFloat(scene.unit) * 5.4, scene.tweaks) + max(size.width, size.height) * 2
         metal.frame = NSRect(x: hole.x - side / 2, y: hole.y - side / 2, width: side, height: side)
     }
 
@@ -49,6 +49,7 @@ class VoidStage: NSView, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        guard let renderer, let layer = metal.layer as? CAMetalLayer, renderer.start() else { return }
         let now = CACurrentMediaTime()
         let step = Float(min(now - last, 0.05))
         last = now
@@ -59,14 +60,11 @@ class VoidStage: NSView, MTKViewDelegate {
         item.isHidden = held == nil
         if let held { item.position = CGPoint(x: hole.x + CGFloat(held.x), y: hole.y - CGFloat(held.y)) }
         CATransaction.commit()
-        guard let renderer, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let buffer = renderer.queue.makeCommandBuffer() else { return }
-        let pixels = SIMD2(Float(drawable.texture.width), Float(drawable.texture.height))
+        let pixels = SIMD2(Float(metal.drawableSize.width), Float(metal.drawableSize.height))
+        guard pixels.x > 1, pixels.y > 1, bounds.width > 1 else { return renderer.skip() }
         let frame = metal.frame
         let place = SIMD4(Float(frame.minX / bounds.width), Float((bounds.height - frame.maxY) / bounds.height),
                           Float(frame.width / bounds.width), Float(frame.height / bounds.height))
-        renderer.draw(scene.uniforms(view: pixels, scale: pixels.x / Float(max(frame.width, 1)), screen: place), scene.tweaks, pass, buffer)
-        buffer.present(drawable)
-        buffer.commit()
+        renderer.present(on: layer, scene.uniforms(view: pixels, scale: pixels.x / Float(max(frame.width, 1)), screen: place), scene.tweaks)
     }
 }

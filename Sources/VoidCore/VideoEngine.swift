@@ -26,6 +26,8 @@ public struct VideoEngine: Sendable {
         let title: String?
         let page: URL?
         let isGeneric: Bool
+        /// The first of several clips found lying around on an ordinary page, rather than the video a page is about.
+        var isOneOfSeveral = false
         let width: Int?
         let height: Int?
         let isOriginal: Bool
@@ -39,6 +41,8 @@ public struct VideoEngine: Sendable {
         ], environment: environment).run()
         guard result.status == 0 else { throw Self.failure(result.errors) }
         guard var json = try? JSONSerialization.jsonObject(with: result.output) as? [String: Any] else { throw DownloadFailure.noMedia }
+        let isOrdinaryPage = json["extractor_key"] as? String == "Generic"
+        let count = json["playlist_count"] as? Int ?? 1
         if let entries = json["entries"] as? [[String: Any]] {
             guard let first = entries.first else { throw DownloadFailure.noMedia }
             json = first
@@ -47,9 +51,7 @@ public struct VideoEngine: Sendable {
         let all = json["formats"] as? [[String: Any]] ?? []
         if json["_has_drm"] as? Bool == true, json["requested_formats"] == nil, json["url"] == nil { throw DownloadFailure.protected }
         let parts = json["requested_formats"] as? [[String: Any]] ?? [json]
-        guard parts.contains(where: { ($0["vcodec"] as? String) != "none" }) else {
-            throw DownloadFailure(.noMedia, "Only audio was found there")
-        }
+        if let failure = Self.withoutPicture(parts, from: json["extractor_key"] as? String) { throw failure }
         // Some extractors report plain pictures as videos. Those are for the photo path.
         if let ext = json["ext"] as? String, UTType(filenameExtension: ext)?.conforms(to: .image) == true { throw DownloadFailure.noMedia }
 
@@ -64,10 +66,19 @@ public struct VideoEngine: Sendable {
         return Info(
             file: file, title: json["title"] as? String,
             page: (json["webpage_url"] as? String).flatMap(URL.init(string:)),
-            isGeneric: (json["extractor_key"] as? String) == "Generic",
+            isGeneric: Self.isGeneric(json["extractor_key"] as? String),
+            isOneOfSeveral: isOrdinaryPage && count > 1,
             width: json["width"] as? Int, height: height,
             isOriginal: height == nil || tallest == nil || height! >= tallest!, weights: weights)
     }
+
+    /// On a site for music, only having sound is the answer. On an ordinary page it is a clip next to whatever the page is about.
+    static func withoutPicture(_ parts: [[String: Any]], from extractor: String?) -> DownloadFailure? {
+        guard !parts.contains(where: { ($0["vcodec"] as? String) != "none" }) else { return nil }
+        return isGeneric(extractor) ? .noMedia : .audioOnly
+    }
+
+    private static func isGeneric(_ extractor: String?) -> Bool { ["Generic", "HTML5MediaEmbed"].contains(extractor) }
 
     func download(_ info: Info, folder: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         if info.weights.count > 1, ffmpeg == nil { throw DownloadFailure.missingEngine }
@@ -110,6 +121,7 @@ public struct VideoEngine: Sendable {
         let text = errors.lowercased()
         func has(_ words: String...) -> Bool { words.contains { text.contains($0) } }
         if has("drm") { return .protected }
+        if has("could be found in this tweet") || (has("[twitter]") && has("is not a video")) { return .photoPost }
         if has("sign in", "log in", "login", "logged-in", "--cookies", "private video", "account", "members-only") { return .signIn }
         if has("unsupported url", "no video", "there is no", "no media", "no formats", "is not a valid url") { return .noMedia }
         if has("timed out", "failed to resolve", "nodename nor servname", "network is", "connection reset", "connection refused",

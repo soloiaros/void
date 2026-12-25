@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 
 /// Turns what a browser puts on the drag pasteboard into a `DropPayload`.
 public enum DropReader {
@@ -15,6 +16,12 @@ public enum DropReader {
             "com.apple.NSFilePromiseItemMetaData", "Apple files promise pasteboard type",
         ]
         return types.contains { media.contains($0.rawValue) }
+    }
+
+    /// Whether an app is one of these browsers, or a website that one of them runs as an app of its own.
+    /// Chrome and its relatives name those "com.google.Chrome.app.…", Safari "com.apple.Safari.WebApp.…".
+    public static func isBrowser(_ id: String, among browsers: Set<String>) -> Bool {
+        browsers.contains(id) || browsers.contains { id.hasPrefix($0 + ".app.") || id.hasPrefix($0 + ".WebApp.") }
     }
 
     /// `firstAddress` is the first address seen on the pasteboard as this drag began, if any.
@@ -58,6 +65,7 @@ public enum DropReader {
                     offered.append(OfferedImage(url: src))
                 }
                 payload.images = offered
+                payload.inlinePicture = image["src"].flatMap(inlinePicture)
                 payload.altText = image["alt"]
                 if let href = scan.tags.first(where: { $0.name == "a" })?["href"], let url = HTMLScan.webURL(href, base: base) {
                     payload.link = url
@@ -73,6 +81,18 @@ public enum DropReader {
             if payload.images.isEmpty { payload.pageTitle = name } else if payload.altText == nil { payload.altText = name }
         }
         return payload
+    }
+
+    /// The picture inside a "data:image/png;base64,…" address. Tiny ones only hold the place of a photo that is still loading.
+    static func inlinePicture(_ address: String) -> Data? {
+        guard address.prefix(11).lowercased() == "data:image/", let comma = address.firstIndex(of: ",") else { return nil }
+        let body = String(address[address.index(after: comma)...])
+        guard let plain = body.removingPercentEncoding else { return nil }
+        let isBase64 = address[..<comma].lowercased().hasSuffix(";base64")
+        guard let data = isBase64 ? Data(base64Encoded: plain, options: .ignoreUnknownCharacters) : Data(plain.utf8),
+              let source = CGImageSourceCreateWithData(data as CFData, nil), let size = Web.pixelSize(source),
+              min(size.width, size.height) >= 32 else { return nil }
+        return data
     }
 
     /// For the Services menu, where any text can arrive.

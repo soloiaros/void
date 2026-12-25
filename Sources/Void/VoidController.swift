@@ -20,6 +20,9 @@ final class VoidController {
     private var tracked: UUID?
     private var isPlacing = false
     private var isInviting = false
+    private var isLetGoInReach = false
+    private var early = EarlyLook()
+    private var picked = -1 // the pasteboard's change count when something was last taken from it
     private let gulpSound = NSSound(named: "Bottle")
     private var showing = 0 // changes on every new state, so a late timer can tell it is out of date
 
@@ -32,8 +35,16 @@ final class VoidController {
         canvas.controller = self
         canvas.prepare()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.canvas.prepare() }
+            MainActor.assumeIsolated { self?.displaysChanged() }
         }
+    }
+
+    /// A display was unplugged, rearranged or resized. A void that is showing moves to where it belongs now, so it can't be left off screen.
+    private func displaysChanged() {
+        canvas.prepare()
+        guard model.mode != .hidden else { return }
+        panel.setFrame(frame, display: true)
+        canvas.look(on: current)
     }
 
     // MARK: Drags from a browser
@@ -43,32 +54,77 @@ final class VoidController {
         self.screen = screen
         sourceApp = app
         isInviting = true
+        isLetGoInReach = false
+        early.forget()
+        VoidLog.drag("began in \(app?.bundleIdentifier ?? "?")")
         show(.inviting)
+        canvas.leaveOutWhatIsDragged()
     }
 
-    func dragEnded() {
+    /// Opens again on the display the drag has gone over to.
+    func dragMoved(to screen: NSScreen) {
         guard isInviting else { return }
-        // Released within the void's pull: a drop is on its way, and `dropSessionEnded` follows it however slow the browser is.
-        after(canvas.isPointerInReach ? 5 : 0.3) { [weak self] in self?.dropSessionEnded() }
+        self.screen = screen
+        canvas.rest()
+        show(.inviting)
+        canvas.leaveOutWhatIsDragged()
+    }
+
+    func dragEnded(at place: NSPoint) {
+        guard isInviting else { return }
+        isLetGoInReach = canvas.isInReach(place)
+        VoidLog.drag("let go, in reach: \(isLetGoInReach)")
+        after(0.3) { [weak self] in self?.dropSessionEnded() }
     }
 
     /// The drag is over for good. If it ended in a drop, `accept` has already moved things on.
-    func dropSessionEnded() {
+    func dropSessionEnded(at place: NSPoint = NSEvent.mouseLocation) {
         guard isInviting else { return }
+        // With the button up over the void it was a drop, whether or not the browser said so. One that is cancelled still has it down.
+        if isLetGoInReach || (canvas.isInReach(place) && NSEvent.pressedMouseButtons & 1 == 0) { return pickUp() }
         isInviting = false
+        early.forget()
         settleDown()
     }
 
+    /// Some drops never arrive: the browser gives up when an answer takes too long. What was dragged is still on the pasteboard, though.
+    private func pickUp() {
+        let pasteboard = NSPasteboard(name: .drag)
+        VoidLog.drag("no drop arrived, reading the pasteboard")
+        accept(pasteboard, isLate: true)
+    }
+
+    /// The drag has come close enough to be dropped here.
+    func cameInReach(_ pasteboard: NSPasteboard) {
+        guard isInviting else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        early.keep(DropReader.read(pasteboard, firstAddress: firstAddress()), count: pasteboard.changeCount)
+        VoidLog.drag("read ahead in \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
+    }
+
     func accept(_ info: NSDraggingInfo) -> Bool {
-        var payload = DropReader.read(info.draggingPasteboard, firstAddress: firstAddress())
-        let promises = info.draggingPasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
-        guard !payload.isEmpty || !promises.isEmpty else { return false }
+        VoidLog.drag("drop arrived")
+        guard info.draggingPasteboard.changeCount != picked else { return true } // late, and already on its way
+        return accept(info.draggingPasteboard)
+    }
+
+    @discardableResult private func accept(_ pasteboard: NSPasteboard, isLate: Bool = false) -> Bool {
+        var payload = early.fuller(than: DropReader.read(pasteboard, firstAddress: firstAddress()), count: pasteboard.changeCount)
+        early.forget()
+        // Once the drag is over, no browser keeps its promise of a file, and waiting for it takes seconds.
+        let promises = isLate ? [] : pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
         isInviting = false
-        gulp(canvas.dragged(info, isPhoto: payload.isPhoto || payload.isEmpty))
+        picked = pasteboard.changeCount
+        guard !payload.isEmpty || !promises.isEmpty else {
+            show(.failed("Nothing to save in that drop"))
+            hide(after: 3)
+            return false
+        }
+        gulp()
 
         // Only photos can be missing the page they came from; a link or tab already is the page.
         let isPhoto = payload.isPhoto || payload.isEmpty
-        let copy = BrowserCopy.receive(isPhoto ? promises.first : nil)
+        let copy = BrowserCopy.receive(isPhoto && payload.inlinePicture == nil ? promises.first : nil)
         let app = sourceApp
         Task {
             if isPhoto {
@@ -87,15 +143,15 @@ final class VoidController {
     /// Links that arrive another way, such as the Services menu.
     func swallow(_ link: URL) {
         screen = NSScreen.main
-        gulp(nil)
+        gulp()
         begin(DropPayload(link: link))
     }
 
-    private func gulp(_ thing: VoidCanvas.Dragged?) {
+    private func gulp() {
         // Waking the audio hardware can take half a second, so it must not hold up the drop.
         if settings.playsSound, let gulpSound { DispatchQueue.global(qos: .userInitiated).async { gulpSound.play() } }
         show(.swallowing)
-        canvas.swallow(thing)
+        canvas.swallow()
     }
 
     private func begin(_ payload: DropPayload) {
@@ -253,7 +309,8 @@ final class VoidController {
 
     // The remembered display may be gone; the anchor is relative, so any display works.
     private var current: NSScreen? {
-        screen.flatMap { NSScreen.screens.contains($0) ? $0 : nil } ?? NSScreen.main ?? NSScreen.screens.first
+        // Looked up afresh: an NSScreen kept from before keeps its old size too.
+        screen.flatMap { old in NSScreen.screens.first { $0.number == old.number } } ?? NSScreen.main ?? NSScreen.screens.first
     }
 
     private var diameter: CGFloat { settings.size.diameter * CGFloat(tweaks.values["size"]) }
@@ -261,12 +318,12 @@ final class VoidController {
     /// Where the middle of the void may be. The bending reaches further out and may run off the edge of the display.
     private func room(on screen: NSScreen?) -> NSRect {
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let margin = diameter * 0.62
+        let margin = max(diameter * 0.62, CGFloat(tweaks.values["hole"] * VoidScene.unit(diameter: diameter)) * 1.04)
         return area.insetBy(dx: min(margin, area.width / 2 - 1), dy: min(margin, area.height / 2 - 1))
     }
 
     private var frame: NSRect {
-        let room = room(on: current), side = VoidScene.viewSide(diameter: diameter, tweaks.values)
+        let room = room(on: current), side = VoidScene.viewSide(diameter: diameter, tweaks.values) + VoidCanvas.margin * 2
         var middle = NSPoint(x: room.minX + room.width * settings.anchor.x, y: room.minY + room.height * settings.anchor.y)
         let clear = diameter * 0.75
         if isPlacing, let dropdown, dropdown.insetBy(dx: -clear, dy: -clear).contains(middle) {
@@ -284,6 +341,10 @@ final class VoidController {
         let dy = max(area.minY + 8 - label.minY, 0) + min(area.maxY - 8 - label.maxY, 0)
         return CGSize(width: dx, height: -dy)
     }
+}
+
+private extension NSScreen {
+    var number: NSNumber? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber }
 }
 
 extension VoidSize {

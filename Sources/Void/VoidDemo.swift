@@ -22,18 +22,20 @@ struct DemoScript {
         self.half = half
     }
 
-    /// Moves the scene on, and says where the item is while it is still held.
+    /// Moves the scene on, and says where the item is until the void takes hold of it.
     mutating func play(_ scene: inout VoidScene, at time: Double, step: Float) -> SIMD2<Float>? {
         let release = 2.0
         var held: SIMD2<Float>?
         if time < release {
             isDropped = false
             let t = Float(min(max((time - 0.7) / 1.15, 0), 1)), eased = t * t * (3 - 2 * t)
-            let end = start / max((start * start).sum().squareRoot(), 1) * scene.baseShadow * 2.4
+            let end = start / max((start * start).sum().squareRoot(), 1) * (scene.holeRadius + scene.unit)
             let at = start + (end - start) * eased
-            held = at
             scene.stage = time < 0.35 ? .hidden : .inviting
             scene.pointer = at
+            let item = VoidScene.Item(middle: at, half: half)
+            scene.held = scene.grip(on: item) > 0 ? item : nil
+            held = scene.held == nil ? at : nil
         } else if !isDropped {
             isDropped = true
             scene.swallow(from: scene.pointer ?? start, half: half)
@@ -58,7 +60,7 @@ final class DemoStage: VoidStage {
         self.asset = asset
         super.init()
         layer?.cornerRadius = 12
-        scene.baseShadow = 19
+        scene.unit = 19
         setAccessibilityElement(false)
     }
 

@@ -13,10 +13,17 @@ struct DropdownActions {
     var room: () -> CGFloat
 }
 
+/// Counts how often the dropdown was opened. Its view stays alive in between, so `onAppear` runs only the first time.
+@MainActor
+final class Openings: ObservableObject {
+    @Published var count = 0
+}
+
 struct DropdownView: View {
     @ObservedObject var settings: VoidSettings
     @ObservedObject var downloads: DownloadManager
     let tweaks: TweakSettings
+    @ObservedObject var openings: Openings
     let actions: DropdownActions
     @State private var showsAll = false
     #if BETA
@@ -33,11 +40,14 @@ struct DropdownView: View {
             recent
             Divider().padding(.vertical, 10)
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Void size")
-                    Spacer()
-                    Picker("Void size", selection: $settings.size) { ForEach(VoidSize.allCases, id: \.self) { Text($0.label) } }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Void size")
+                        Spacer()
+                        Picker("Void size", selection: $settings.size) { ForEach(VoidSize.allCases, id: \.self) { Text($0.label) } }
+                            .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                    Text("Drag the void to where you want it. It opens there from now on.").font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
                     Text("Save to")
@@ -68,7 +78,7 @@ struct DropdownView: View {
         .padding(14)
         .frame(width: 340)
         .frame(maxHeight: actions.room())
-        .onAppear {
+        .onChange(of: openings.count, initial: true) {
             launchesAtLogin = actions.launchesAtLogin()
             bendsScreen = actions.bendsScreen()
         }
@@ -115,7 +125,7 @@ struct DropdownView: View {
     }
 
     private func row(_ record: DownloadRecord) -> some View {
-        RecordRow(record: record, progress: downloads.progress[record.id], downloads: downloads)
+        RecordRow(record: record, progress: downloads.progress[record.id], downloads: downloads, timesOpened: openings.count)
     }
 
     private func option(_ title: String, _ value: Binding<Bool>) -> some View {
@@ -127,6 +137,8 @@ private struct RecordRow: View {
     let record: DownloadRecord
     let progress: Double?
     let downloads: DownloadManager
+    /// Makes the row look again whether the file is still there each time the dropdown opens.
+    let timesOpened: Int
     @State private var isHovered = false
     @State private var thumbnail: NSImage?
 
@@ -158,7 +170,7 @@ private struct RecordRow: View {
             else { Button("Remove from history") { downloads.remove(record.id) } }
         }
         .help(canOpen ? "Click to show in Finder, double-click to open" : record.title)
-        .task(id: record.filePath) { await loadThumbnail() }
+        .task(id: canOpen ? record.filePath : nil) { await loadThumbnail() }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Show in Finder", reveal)
     }

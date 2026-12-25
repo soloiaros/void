@@ -16,6 +16,7 @@ final class VoidModel: ObservableObject {
     @Published var mode: Mode = .hidden
     @Published var isPointerOver = false
     @Published var diameter: CGFloat = 150
+    @Published var holeRadius: CGFloat = 28
     @Published var labelShift = CGSize.zero
 }
 
@@ -27,7 +28,7 @@ struct VoidOverlay: View {
         ZStack {
             switch model.mode {
             case .placing:
-                caption("Drag to move").offset(y: model.diameter * 0.5)
+                caption("Drag to move").offset(y: max(model.diameter * 0.5, model.holeRadius + 16))
             case .working(let value):
                 if model.isPointerOver {
                     Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(pale)

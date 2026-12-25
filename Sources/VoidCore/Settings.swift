@@ -56,6 +56,10 @@ public final class VoidSettings: ObservableObject {
     @Published public var playsSound: Bool { didSet { defaults.set(playsSound, forKey: "dropSound") } }
     @Published public var notifies: Bool { didSet { defaults.set(notifies, forKey: "notifications") } }
     @Published public var welcomeSeen: Bool { didSet { defaults.set(welcomeSeen, forKey: "welcomeSeen") } }
+    /// The page of the welcome that was open last. macOS restarts Void when Screen Recording is turned on there.
+    @Published public var welcomeStep: Int { didSet { defaults.set(welcomeStep, forKey: "welcomeStep") } }
+    /// Sent off to turn on Screen Recording, and not yet back with it.
+    @Published public var awaitsScreen: Bool { didSet { defaults.set(awaitsScreen, forKey: "awaitsScreen") } }
     /// Whether launching at login has been set once, by default or by hand. After that it is only ever changed by hand.
     @Published public var loginDecided: Bool { didSet { defaults.set(loginDecided, forKey: "loginDecided") } }
 
@@ -71,6 +75,8 @@ public final class VoidSettings: ObservableObject {
         playsSound = defaults.object(forKey: "dropSound") as? Bool ?? true
         notifies = defaults.object(forKey: "notifications") as? Bool ?? true
         welcomeSeen = defaults.bool(forKey: "welcomeSeen")
+        welcomeStep = defaults.integer(forKey: "welcomeStep")
+        awaitsScreen = defaults.bool(forKey: "awaitsScreen")
         loginDecided = defaults.bool(forKey: "loginDecided")
     }
 }

@@ -33,8 +33,9 @@ final class Permissions: ObservableObject {
                 state: notifications == .notDetermined ? .notAsked : (notifications == .denied ? .denied : .granted),
                 pane: "com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")"),
         ]
-        rows.insert(Row(id: "screen", name: "Screen Recording", purpose: "Lets the void bend the screen behind it. Used only while it is open. Nothing is saved or sent.",
-                        blocked: "The void still saves things, but can't bend what's behind it.",
+        rows.insert(Row(id: "screen", name: "Screen Recording", purpose: "Lets the void bend the screen behind it. Used only while it is open. Nothing is saved or sent."
+                            + (ScreenBehind.isAllowed ? "" : " macOS restarts Void to turn this on, and you come back here."),
+                        blocked: "The void still saves things, but can't bend what's behind it. If you have just turned this on, quit Void and open it again.",
                         state: ScreenBehind.isAllowed ? .granted : (Profile.defaults.bool(forKey: "screenAsked") ? .denied : .notAsked),
                         pane: "com.apple.preference.security?Privacy_ScreenCapture"), at: 0)
         for browser in BrowserTab.installed() {
@@ -66,6 +67,7 @@ final class Permissions: ObservableObject {
 
     /// macOS shows its own question once. After that, the switch is in System Settings.
     func allowBending() {
+        settings.awaitsScreen = true
         if Profile.defaults.bool(forKey: "screenAsked") {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") { NSWorkspace.shared.open(url) }
         } else {
@@ -75,6 +77,7 @@ final class Permissions: ObservableObject {
     }
 
     func openSettings(_ row: Row) {
+        if row.id == "screen" { settings.awaitsScreen = true }
         if let url = URL(string: "x-apple.systempreferences:\(row.pane)") { NSWorkspace.shared.open(url) }
     }
 

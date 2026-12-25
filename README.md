@@ -2,14 +2,22 @@
 
 A menu bar app for macOS 14 and later. Drag a photo, video or link out of your browser, a black hole opens, and whatever you drop in is saved in its original quality.
 
-## Run it
+## Download it
 
-    scripts/build-app.sh
-    open build/Void.app
+Get `Void.dmg` from the newest version on the [Releases page](https://github.com/soloiaros/void/releases), open it, and drop Void into the void. It runs on Apple silicon and Intel Macs.
+
+Void isn't notarized by Apple yet, so macOS blocks it the first time. Open Void once, close the warning, then go to **System Settings > Privacy & Security** and click **Open Anyway**.
+
+macOS sees every new version as a different app, so it asks for Screen Recording again after an update. If Void is already in that list but the hole stays flat, remove it with the minus button and allow it again.
 
 Videos need `yt-dlp` and `ffmpeg`. Void finds them if Homebrew installed them:
 
     brew install yt-dlp ffmpeg
+
+## Build it
+
+    scripts/build-app.sh
+    open build/Void.app
 
 ## Tune the void
 
@@ -29,7 +37,13 @@ To leave beta, set `isBeta` to `false` in `Package.swift`. The section goes, and
 
 This builds the app and `build/Void.dmg`. In its window the Applications folder is the void, drawn by the shader of that same build. If Void is opened from the .dmg, or for the first time from anywhere but Applications, it shows the same window with the void running and copies itself into Applications when it is dropped in.
 
-To send the .dmg to other people, sign it with a Developer ID certificate and have Apple notarize it. Otherwise macOS refuses to open it on their Macs.
+## Publish a version
+
+    scripts/release.sh 1.0-beta.2 notes.md
+
+This runs the tests, builds `build/release/Void.dmg` for both kinds of Mac, checks that nothing private is in it, and publishes it on GitHub with the notes. It works from `main`, once that is pushed. `DRY_RUN=1` stops before publishing.
+
+With a Developer ID certificate, and the .dmg notarized by Apple, macOS would open Void without the warning.
 
 ## Screen Recording
 
@@ -37,7 +51,15 @@ The void bends whatever is behind it, so it has to see the screen. Without Scree
 
 macOS ties that permission to the app's signature. The build signs with the certificate whose fingerprint is in `.signing-identity`, so the permission survives rebuilds. Without that file the app is signed ad hoc and has to be allowed again after every build. `security find-identity -v -p codesigning` lists your certificates and their fingerprints; put the new one in the file when a certificate is renewed.
 
-Anyone who has the signed app can read the certificate's name, which includes an email address. To give Void to other people, sign with a Developer ID certificate instead.
+Anyone who has the signed app can read the certificate's name, which includes an email address. That is why `scripts/release.sh` never uses it.
+
+## When a drop goes wrong
+
+Beta builds note what happens during each drag: which browser it began in, whether it came close enough, and whether the drop arrived. They never note what was dragged. To read the last ten minutes:
+
+    log show --last 10m --info --predicate 'subsystem == "app.void.mac"'
+
+Firefox keeps the address of a dragged tab to itself, so Void can't open for one. Drag the icon in the address bar instead.
 
 ## Where things are
 

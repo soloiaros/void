@@ -2,12 +2,15 @@ import AppKit
 import VoidCore
 
 /// Notices when a photo, link or tab starts being dragged in a browser.
-/// It watches mouse movement and the drag pasteboard. Until something is dropped on the void it only notes the address being
+/// It watches mouse movement and the drag pasteboard. Until something comes close to the void it only notes the address being
 /// dragged, keeps it in memory, and forgets it at the next click.
 @MainActor
 final class DragMonitor {
     var onBegin: ((NSScreen, NSRunningApplication?) -> Void)?
-    var onEnd: (() -> Void)?
+    /// The drag went over to another display.
+    var onScreen: ((NSScreen) -> Void)?
+    /// Where it was let go. The pointer has often moved on by the time that is known.
+    var onEnd: ((NSPoint) -> Void)?
 
     /// The first address this drag put on the pasteboard. See `DropReader.replacedLink`.
     var firstAddress: String? { firstLook.address }
@@ -20,8 +23,9 @@ final class DragMonitor {
     private var pressedAt = NSPoint.zero
     private var lastCheck = 0.0
     private var isDragging = false
+    private var screen: NSScreen? // the one the drag is on
     private var watchdog: Timer?
-    private lazy var browsers = Self.installedBrowsers()
+    private var browsers = installedBrowsers() // looked up ahead of time, as it takes long enough to notice
 
     func start() {
         countBefore = pasteboard.changeCount
@@ -33,7 +37,7 @@ final class DragMonitor {
             firstLook.forget()
         }
         watch(.leftMouseDragged) { [weak self] event in self?.moved(event) }
-        watch(.leftMouseUp) { [weak self] _ in self?.ended() }
+        watch(.leftMouseUp) { [weak self] event in self?.ended(at: event.locationInWindow) } // of no window, so on the screen
     }
 
     private func watch(_ mask: NSEvent.EventTypeMask, _ handler: @escaping @MainActor (NSEvent) -> Void) {
@@ -54,25 +58,40 @@ final class DragMonitor {
         guard firstLook.isSettled, let types = pasteboard.types, !types.isEmpty else { return }
         countBefore = count
         let app = Self.app(at: pressedAt) ?? NSWorkspace.shared.frontmostApplication
-        guard isBrowser(app), DropReader.looksLikeMedia(types) else { return }
+        guard isBrowser(app) else { return }
+        guard DropReader.looksLikeMedia(types) else {
+            VoidLog.drag("left alone, it holds \(types.map(\.rawValue).joined(separator: ", "))")
+            return
+        }
 
         isDragging = true
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
+        guard let screen = Self.screenUnderMouse else { return }
+        self.screen = screen
         onBegin?(screen, app)
         // Some apps swallow the mouse-up that ends a drag, so the button state is checked as well.
         watchdog = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { if NSEvent.pressedMouseButtons & 1 == 0 { self?.ended() } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if NSEvent.pressedMouseButtons & 1 == 0 { self.ended() } else if let now = Self.screenUnderMouse, now != self.screen {
+                    self.screen = now
+                    self.onScreen?(now)
+                }
+            }
         }
     }
 
-    private func ended() {
+    private static var screenUnderMouse: NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+    }
+
+    private func ended(at place: NSPoint = NSEvent.mouseLocation) {
         firstLook.stop()
         guard isDragging else { return }
         isDragging = false
         watchdog?.invalidate()
         watchdog = nil
-        onEnd?()
+        onEnd?(place)
     }
 
     /// The app whose window the drag started in. That window doesn't have to be the active one.
@@ -90,9 +109,9 @@ final class DragMonitor {
 
     private func isBrowser(_ app: NSRunningApplication?) -> Bool {
         guard let id = app?.bundleIdentifier else { return false }
-        if browsers.contains(id) { return true }
+        if DropReader.isBrowser(id, among: browsers) { return true }
         browsers = Self.installedBrowsers() // a browser may have been installed since launch
-        return browsers.contains(id)
+        return DropReader.isBrowser(id, among: browsers)
     }
 
     private static func installedBrowsers() -> Set<String> {

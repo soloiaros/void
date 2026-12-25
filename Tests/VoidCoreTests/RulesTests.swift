@@ -9,6 +9,8 @@ private func url(_ text: String) -> URL { URL(string: text)! }
     @Test func namesFollowThePolicy() {
         let date = DateComponents(calendar: .current, year: 2026, month: 12, day: 24, hour: 12).date!
         #expect(FileNaming.baseName(site: "pinterest", title: "Sunset Beach | Pinterest", date: date) == "pinterest - Sunset Beach - 2026-12-24")
+        #expect(FileNaming.stripSiteSuffix("Dunes.JPG - Wikimedia Commons", site: "wikimedia") == "Dunes.JPG")
+        #expect(FileNaming.stripSiteSuffix("Boards - Pinterest is down again", site: "pinterest") == "Boards - Pinterest is down again")
         #expect(FileNaming.baseName(site: "a", title: "one/two: three\n four", date: date) == "a - one-two- three four - 2026-12-24")
         #expect(FileNaming.baseName(site: "a", title: "  ", date: date) == "a - untitled - 2026-12-24")
         #expect(FileNaming.baseName(site: "a", title: String(repeating: "é", count: 400), date: date).utf8.count <= 225)
@@ -19,6 +21,14 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         #expect(FileNaming.siteName(url("https://news.bbc.co.uk/x")) == "bbc")
         #expect(FileNaming.siteName(url("https://youtu.be/abc")) == "youtube")
         #expect(FileNaming.siteName(url("http://127.0.0.1:8000/")) == "127.0.0.1")
+        #expect(FileNaming.siteName(url("https://pbs.twimg.com/media/a.jpg")) == "x")
+        #expect(FileNaming.siteName(url("https://i.redd.it/a.jpg")) == "reddit")
+    }
+
+    @Test func picturesWithoutATitleKeepTheirFileName() {
+        #expect(FileNaming.title(of: url("https://a.example/pics/sunset.beach.jpg?w=2")) == "sunset.beach")
+        #expect(FileNaming.title(of: url("https://substackcdn.com/image/fetch/https%3A%2F%2Fa.example%2Fimages%2Fd9e4_848x544.jpeg")) == "d9e4_848x544")
+        #expect(FileNaming.title(of: url("https://a.example/http-basics.png")) == "http-basics")
     }
 
     @Test func takenNamesGetANumber() throws {
@@ -46,6 +56,17 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         ("https://img.example/p.jpg?w=400&q=80&id=7", "https://img.example/p.jpg?id=7"),
         ("https://site.example/_next/image?url=%2Fpics%2Fa.png&w=640&q=75", "https://site.example/pics/a.png"),
         ("https://site.example/cdn-cgi/image/width=300/pics/a.png", "https://site.example/pics/a.png"),
+        ("https://files.social.example/media_attachments/files/117/8/small/7e47.jpg", "https://files.social.example/media_attachments/files/117/8/original/7e47.jpg"),
+        ("https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:z7/bafk", "https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:z7/bafk"),
+        ("https://m.media-amazon.com/images/M/MV5B@._V1_SX300.jpg", "https://m.media-amazon.com/images/M/MV5B@.jpg"),
+        ("https://m.media-amazon.com/images/I/61zA._AC_SX679_.jpg", "https://m.media-amazon.com/images/I/61zA.jpg"),
+        ("https://miro.medium.com/v2/resize:fit:700/format:webp/1*8E6L-z_U.png", "https://miro.medium.com/1*8E6L-z_U.png"),
+        ("https://cdn-images-1.medium.com/fit/c/150/150/1*8E6L.png", "https://miro.medium.com/1*8E6L.png"),
+        ("https://substackcdn.com/image/fetch/$s_!kCh0!,w_848,c_limit,f_auto/https%3A%2F%2Fa.example%2Fp_848x544.jpeg", "https://substackcdn.com/image/fetch/https%3A%2F%2Fa.example%2Fp_848x544.jpeg"),
+        ("https://static.wixstatic.com/media/53d6~mv2.jpg/v1/fill/w_300,h_200,al_c/name.jpg", "https://static.wixstatic.com/media/53d6~mv2.jpg"),
+        ("https://i0.wp.com/site.example/2026/a.png?resize=1024%2C703&ssl=1", "https://site.example/2026/a.png"),
+        ("https://1.bp.blogspot.com/-x/Y/AAA/s320/pic.jpg", "https://1.bp.blogspot.com/-x/Y/AAA/s0/pic.jpg"),
+        ("https://blogger.googleusercontent.com/img/b/R29v/AVv/w640-h360/pic.png", "https://blogger.googleusercontent.com/img/b/R29v/AVv/s0/pic.png"),
     ])
     func findsTheFullSizeAddress(given: String, expected: String) {
         #expect(OriginalImage.guesses(for: url(given)).contains(url(expected)))
@@ -116,17 +137,67 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         }
     }
 
+    @Test func anArticleWithClipsIsAboutItsPhoto() {
+        func clip(_ several: Bool) -> VideoEngine.Info {
+            VideoEngine.Info(file: url("file:///x"), title: nil, page: nil, isGeneric: true, isOneOfSeveral: several, width: nil, height: nil, isOriginal: true, weights: [1])
+        }
+        let article = HTMLScan(#"<meta property="og:type" content="website"><meta property="og:image" content="https://a.example/1.jpg">"#)
+        #expect(Resolver.isAboutAPhoto(article, clip: clip(true)))
+        #expect(!Resolver.isAboutAPhoto(article, clip: clip(false)))
+        #expect(!Resolver.isAboutAPhoto(HTMLScan("<title>Clips</title>"), clip: clip(true)))
+        let video = HTMLScan(#"<meta property="og:image" content="https://a.example/1.jpg"><meta property="og:video" content="https://a.example/1.mp4">"#)
+        #expect(!Resolver.isAboutAPhoto(video, clip: clip(true)))
+    }
+
+    @Test func imageSearchLinks() {
+        func picture(_ link: String) -> String? { SearchResult(url(link))?.picture.url.absoluteString }
+        #expect(picture("https://www.google.co.uk/imgres?imgurl=https%3A%2F%2Fa.example%2F1.jpg&w=10") == "https://a.example/1.jpg")
+        #expect(picture("https://www.bing.com/images/search?view=detailV2&mediaurl=https%3a%2f%2fa.example%2f1.jpg&expw=1200") == "https://a.example/1.jpg")
+        #expect(SearchResult(url("https://www.bing.com/images/search?mediaurl=https%3a%2f%2fa.example%2f1.jpg&expw=1200"))?.picture.declaredWidth == 1200)
+        #expect(picture("https://yandex.com.tr/gorsel/search?pos=0&img_url=https%3A%2F%2Fa.example%2F1.jpg") == "https://a.example/1.jpg")
+        #expect(picture("https://www.google.com/search?q=dunes") == nil)
+        #expect(picture("https://notgoogle.example/imgres?imgurl=https%3A%2F%2Fa.example%2F1.jpg") == nil)
+    }
+
+    @Test func websitesRunAsAppsCountAsTheirBrowser() {
+        let browsers: Set = ["com.google.Chrome", "com.apple.Safari"]
+        #expect(DropReader.isBrowser("com.google.Chrome", among: browsers))
+        #expect(DropReader.isBrowser("com.google.Chrome.app.abcdef", among: browsers))
+        #expect(DropReader.isBrowser("com.apple.Safari.WebApp.1B2C", among: browsers))
+        #expect(!DropReader.isBrowser("com.google.ChromeRemoteDesktop", among: browsers))
+        #expect(!DropReader.isBrowser("com.apple.finder", among: browsers))
+    }
+
     @Test func selectedTextIsNotMedia() {
         #expect(!DropReader.looksLikeMedia([.html, .string, .rtf]))
     }
 }
 
 @Suite struct EngineTests {
+    @Test func aSongIsNotItsCover() {
+        let sound: [[String: Any]] = [["vcodec": "none", "acodec": "mp3"]], video: [[String: Any]] = [["vcodec": "h264"], ["vcodec": "none"]]
+        #expect(VideoEngine.withoutPicture(sound, from: "Soundcloud") == .audioOnly)
+        #expect(VideoEngine.withoutPicture(sound, from: "Generic") == .noMedia, "an article with a recording still has its photo")
+        #expect(VideoEngine.withoutPicture(video, from: "Youtube") == nil)
+        #expect(VideoEngine.withoutPicture([["ext": "mp4"]], from: "Generic") == nil, "an unknown picture track counts as one")
+    }
+
     @Test func readableReasons() {
         #expect(VideoEngine.failure("ERROR: [x] This video is DRM protected") == .protected)
         #expect(VideoEngine.failure("ERROR: Sign in to confirm your age") == .signIn)
+        #expect(VideoEngine.failure("ERROR: [twitter] 1: No video could be found in this tweet") == .photoPost)
+        #expect(VideoEngine.failure("ERROR: [twitter] 1: Media #1 is not a video") == .photoPost, "a link to one photo of the post")
         #expect(VideoEngine.failure("ERROR: Unsupported URL: https://a.example") == .noMedia)
         #expect(VideoEngine.failure("<urlopen error [Errno 8] nodename nor servname provided>").kind == .network)
+        #expect(DownloadJob.describe(URLError(.cannotFindHost)) == DownloadFailure(.network, "That site can't be found"))
+        #expect(DownloadJob.describe(URLError(.timedOut)).message == "The site took too long to answer")
+        let full = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        #expect(DownloadJob.describe(full).message == "The disk is full")
+        #expect(DownloadJob.describe(CocoaError(.fileWriteOutOfSpace)).message == "The disk is full")
+        #expect(DownloadJob.describe(URLError(.cannotWriteToFile, userInfo: [NSUnderlyingErrorKey: full])).message == "The disk is full")
+        #expect(DownloadJob.describe(URLError(.cannotWriteToFile)).kind == .disk)
+        #expect(DownloadJob.describe(URLError(.serverCertificateUntrusted)).message == "Void can't connect to that site securely")
+        #expect(DownloadJob.describe(URLError(.notConnectedToInternet)).message == "The network connection was lost")
     }
 }
 

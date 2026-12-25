@@ -9,8 +9,8 @@ enum InstallArt {
     static let iconSide: CGFloat = 160
     static let app = CGPoint(x: 180, y: 170) // middles of the icons, from the top left
     static let void = CGPoint(x: 460, y: 170)
-    /// The gas has faded out by 3.1 shadow radii, and all of it has to fit in the icon.
-    static let shadow = iconSide / 2 / 3.1
+    /// All of the void has to fit in the icon.
+    static let unit = iconSide / 2 / CGFloat(VoidScene.extent(TweakValues()))
 
     /// Dark and plain, with one line to read. Finder writes names in black over a picture, so there each name gets a pale patch.
     /// Its picture is also larger than the window, or making the window larger would show white around it.
@@ -43,7 +43,8 @@ enum InstallArt {
         var uniforms = VoidScene.Uniforms()
         uniforms.view = SIMD2(repeating: Float(side))
         uniforms.hole = uniforms.view / 2
-        uniforms.shadow = Float(side) * Float(shadow / iconSide)
+        uniforms.shadow = Float(side) * Float(unit / iconSide)
+        uniforms.rim = TweakValues()["hole"]
         uniforms.time = 47
         return VoidRenderer()?.image(uniforms, TweakValues())
     }

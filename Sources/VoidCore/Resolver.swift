@@ -7,6 +7,7 @@ struct Resolver: Sendable {
         case file(URL)
         case stream(VideoEngine.Info)
         case local(URL)
+        case inline(Data)
     }
 
     struct Resolution: Sendable {
@@ -79,8 +80,10 @@ struct Resolver: Sendable {
             return found
         } catch {
             if error is CancellationError || Web.isNetworkLoss(error) { throw error }
-            guard let copy = payload.browserCopy, FileManager.default.fileExists(atPath: copy.path) else { throw error }
-            return Resolution(media: .local(copy), type: .photo, isOriginal: payload.images.isEmpty,
+            let media: Media
+            if let copy = payload.browserCopy, FileManager.default.fileExists(atPath: copy.path) { media = .local(copy) }
+            else if let picture = payload.inlinePicture { media = .inline(picture) } else { throw error }
+            return Resolution(media: media, type: .photo, isOriginal: payload.images.isEmpty,
                               title: payload.pageTitle ?? payload.altText, page: payload.page ?? payload.link)
         }
     }
@@ -97,7 +100,8 @@ struct Resolver: Sendable {
     }
 
     /// Measures every address the page offers, plus the likely full-size ones, and keeps the one with the most pixels.
-    private func largest(of offered: [OfferedImage], page: URL?, title: String?) async throws -> Resolution {
+    /// `photosOnly` passes over drawings and anything small, for pages that don't say which picture is the main one.
+    private func largest(of offered: [OfferedImage], page: URL?, title: String?, photosOnly: Bool = false) async throws -> Resolution {
         var candidates: [OfferedImage] = []
         func add(_ image: OfferedImage) {
             if !candidates.contains(where: { $0.url == image.url }) { candidates.append(image) }
@@ -125,6 +129,7 @@ struct Resolver: Sendable {
 
         var best: (index: Int, info: Web.ImageInfo)?
         for index in candidates.indices {
+            if photosOnly, case .success(let info) = results[index], info.isVector || min(info.width, info.height) < 150 { continue }
             if case .success(let info) = results[index], info.area > (best?.info.area ?? 0) { best = (index, info) }
         }
         guard let best else {
@@ -137,7 +142,7 @@ struct Resolver: Sendable {
             // A better guess that was never really answered might exist, so the photo can't be called original.
             return index < best.index && ((error as? DownloadFailure) == .busy || Web.isNetworkLoss(error))
         }
-        let vector = best.info.width == 100_000
+        let vector = best.info.isVector
         return Resolution(media: .image(candidates[best.index].url), type: .photo, isOriginal: !missedLarger, title: title, page: page,
                           width: vector ? nil : best.info.width, height: vector ? nil : best.info.height)
     }
@@ -183,13 +188,22 @@ struct Resolver: Sendable {
         } catch { found = .failure(error) }
         try Task.checkCancellation()
 
-        if case .success(let info) = found { return stream(info, pageTitle: title, link: link) }
+        if case .success(let info) = found {
+            if let scan, Self.isAboutAPhoto(scan, clip: info) {
+                do { return try await mainPhoto(scan, base: base, title: title) } catch {
+                    if error is CancellationError || Web.isNetworkLoss(error) { throw error }
+                }
+            }
+            return stream(info, pageTitle: title, link: link)
+        }
         guard case .failure(let engineError) = found else { throw DownloadFailure.noMedia }
         let engineFailure = engineError as? DownloadFailure
         // Falling back to a preview picture would hide the real answer for these.
-        if engineFailure?.kind == .protected { throw DownloadFailure.protected }
+        if let engineFailure, engineFailure.kind == .protected || engineFailure == .audioOnly { throw engineFailure }
 
         guard let scan else {
+            // The page's own error tells a missing site from a missing connection.
+            if case .failure(let error) = opened, Web.isNetworkLoss(error) || error as? DownloadFailure == .browserOnly { throw error }
             if let engineFailure, [.signInRequired, .network].contains(engineFailure.kind) { throw engineFailure }
             if case .failure(let error) = opened { throw error }
             throw DownloadFailure.noMedia
@@ -207,7 +221,7 @@ struct Resolver: Sendable {
             return try await mainPhoto(scan, base: base, title: title)
         } catch let failure as DownloadFailure where failure.kind == .noMedia {
             // Nothing to save: the engine's reason ("needs sign-in", "network lost") says more than "nothing found".
-            if let engineFailure, [.signInRequired, .network].contains(engineFailure.kind) { throw engineFailure }
+            if let engineFailure, [.signInRequired, .network].contains(engineFailure.kind) || engineFailure == .photoPost { throw engineFailure }
             throw failure
         }
     }
@@ -235,7 +249,7 @@ struct Resolver: Sendable {
 
         guard let main = previews.first else {
             let widest = onPage.sorted { ($0.declaredWidth ?? 0) > ($1.declaredWidth ?? 0) }
-            return try await largest(of: Array(widest.prefix(8)), page: base, title: title)
+            return try await largest(of: Array(widest.prefix(8) + linked.prefix(3)), page: base, title: title, photosOnly: true)
         }
         let stem = Self.stem(main)
         let same = (onPage + linked).filter { Self.stem($0.url) == stem }
@@ -243,6 +257,13 @@ struct Resolver: Sendable {
         // With nothing but the preview picture to go on, there may well be a larger file that the page didn't reveal.
         if case .image(let chosen) = result.media, chosen == main, same.isEmpty { result.isOriginal = false }
         return result
+    }
+
+    /// An article with a few clips in it names a photo as its main picture, and no video.
+    static func isAboutAPhoto(_ scan: HTMLScan, clip: VideoEngine.Info) -> Bool {
+        clip.isOneOfSeveral && !scan.meta("og:image", "og:image:url", "twitter:image").isEmpty
+            && scan.meta("og:video", "og:video:url", "og:video:secure_url", "twitter:player").isEmpty
+            && !scan.meta("og:type").contains { $0.hasPrefix("video") }
     }
 
     static func videoFiles(_ scan: HTMLScan, base: URL) -> [URL] {

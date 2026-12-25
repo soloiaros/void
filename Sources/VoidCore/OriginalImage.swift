@@ -51,7 +51,7 @@ public enum OriginalImage {
                 .compactMap(URL.init(string:))
         }
         if host.hasSuffix("googleusercontent.com") || host.hasSuffix("ggpht.com") {
-            return parsed(replace(text, #"=[swh]\d+[^/?]*$"#, "=s0"))
+            return parsed(replace(text, #"=[swh]\d+[^/?]*$"#, "=s0") ?? replace(text, #"/[swh]\d+(-[^/]*)?/(?=[^/]+$)"#, "/s0/"))
         }
         if host == "upload.wikimedia.org" || host == "thumb.wikimedia.org" {
             return parsed(replace(text, #"^https?://[^/]+/(.+?)/thumb/(.+)/[^/]+$"#, "https://upload.wikimedia.org/$1/$2"))
@@ -73,6 +73,31 @@ public enum OriginalImage {
         if host.hasSuffix("behance.net") {
             return parsed(replace(text, #"/project_modules/[^/]+/"#, "/project_modules/source/"))
         }
+        // Mastodon runs on thousands of sites, so it is known by its folders rather than its name.
+        if url.path().contains("/media_attachments/files/") {
+            return parsed(replace(text, #"/small/(?=[^/]+$)"#, "/original/"))
+        }
+        if host == "cdn.bsky.app" {
+            return parsed(replace(text, #"/img/feed_thumbnail/"#, "/img/feed_fullsize/"))
+        }
+        // Amazon's shops and IMDb: "photo._V1_SX300.jpg"
+        if host.hasSuffix("media-amazon.com") || host.hasSuffix("ssl-images-amazon.com") {
+            return parsed(replace(text, #"\._[^/]*(?=\.\w+$)"#, ""))
+        }
+        // Medium names every picture "1*something.png", whatever comes before it.
+        if host == "medium.com" || host.hasSuffix(".medium.com") {
+            return parsed(replace(text, #"^https?://[^/]+/.+/(?=\d\*[^/]+$)"#, "https://miro.medium.com/"))
+        }
+        // Substack puts the size between "fetch" and the picture's own address. Without one it sends the whole picture.
+        if host == "substackcdn.com" {
+            return parsed(replace(text, #"/image/fetch/.*?/(?=https?(%3A|:))"#, "/image/fetch/"))
+        }
+        if host == "static.wixstatic.com" {
+            return parsed(replace(text, #"(/media/[^/]+)/v1/.*$"#, "$1"))
+        }
+        if host.hasSuffix(".bp.blogspot.com") {
+            return parsed(replace(text, #"/[swh]\d+(-[^/]*)?/(?=[^/]+$)"#, "/s0/"))
+        }
         if host == "res.cloudinary.com" {
             return parsed(replace(text, #"/upload/(?:[^/]*[_,][^/]*/)+(?=v\d+/)"#, "/upload/"))
         }
@@ -84,6 +109,10 @@ public enum OriginalImage {
         if url.path().hasSuffix("/_next/image") || url.path().hasSuffix("/_vercel/image"),
            let inner = queryValue(url, "url") {
             return HTMLScan.webURL(inner, base: url)
+        }
+        // WordPress's image service: "i0.wp.com/site.example/photo.png?resize=…"
+        if let host = url.host()?.lowercased(), host.range(of: #"^i\d\.wp\.com$"#, options: .regularExpression) != nil {
+            return HTMLScan.webURL("https:/" + url.path(), base: url)
         }
         if let range = url.absoluteString.range(of: #"/cdn-cgi/image/[^/]+/"#, options: .regularExpression) {
             let rest = String(url.absoluteString[range.upperBound...])

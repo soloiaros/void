@@ -23,6 +23,7 @@ public final class DownloadManager: ObservableObject {
     /// Posts already read, for the other items of the same drop.
     private var posts: [UUID: ThreadsPost] = [:]
     private var running: [UUID: Task<Void, Never>] = [:]
+    private var isClosing = false
 
     public convenience init(supportFolder: URL = Profile.supportFolder, folder: @escaping () -> URL) {
         self.init(supportFolder: supportFolder, web: Web(), folder: folder)
@@ -95,6 +96,12 @@ public final class DownloadManager: ObservableObject {
 
     @discardableResult
     public func add(_ payload: DropPayload) -> UUID {
+        var payload = payload
+        if let link = payload.link, let result = SearchResult(link) {
+            payload.images.append(result.picture)
+            payload.page = result.page
+            payload.link = nil
+        }
         let record = DownloadRecord(payload: payload)
         records.insert(record, at: 0)
         waiting.append(record.id)
@@ -116,6 +123,15 @@ public final class DownloadManager: ObservableObject {
     }
 
     public func cancelAll() { records.filter { $0.status.isActive }.forEach { cancel($0.id) } }
+
+    /// Stops everything because Void is quitting, and returns once the half-finished files are cleared away.
+    /// The entries stay unfinished in the history file, so the next launch says why and offers Retry.
+    public func close() async {
+        isClosing = true
+        let tasks = Array(running.values)
+        tasks.forEach { $0.cancel() }
+        for task in tasks { await task.value }
+    }
 
     public func retry(_ id: UUID) {
         guard let record = record(id), record.canRetry else { return }
@@ -147,7 +163,7 @@ public final class DownloadManager: ObservableObject {
     // MARK: Running
 
     private func startNext() {
-        while running.count < Self.maxRunning, !waiting.isEmpty {
+        while !isClosing, running.count < Self.maxRunning, !waiting.isEmpty {
             let id = waiting.removeFirst()
             guard let record = record(id) else { continue }
             update(id) { $0.status = .downloading }
@@ -184,6 +200,7 @@ public final class DownloadManager: ObservableObject {
                 $0.height = output.height
                 $0.isOriginal = output.isOriginal
             }
+        case .failure where isClosing: return
         case .failure(let error) where error is CancellationError || (error as? URLError)?.code == .cancelled:
             finish(id) { $0.status = .cancelled }
         case .failure(let error):
@@ -217,10 +234,24 @@ public final class DownloadManager: ObservableObject {
         }
     }
 
+    /// One entry that can't be read, from another version of Void say, must not take the rest with it.
+    private struct Entry: Decodable {
+        let record: DownloadRecord?
+        init(from decoder: Decoder) { record = try? DownloadRecord(from: decoder) }
+    }
+
     private func load() {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let data = try? Data(contentsOf: historyFile), var saved = try? decoder.decode([DownloadRecord].self, from: data) else { return }
+        guard let data = try? Data(contentsOf: historyFile) else { return }
+        guard let entries = try? decoder.decode([Entry].self, from: data) else {
+            // Set aside, so the next save doesn't write over it.
+            let aside = historyFile.deletingPathExtension().appendingPathExtension("unreadable.json")
+            try? FileManager.default.removeItem(at: aside)
+            try? FileManager.default.moveItem(at: historyFile, to: aside)
+            return
+        }
+        var saved = entries.compactMap(\.record)
         for index in saved.indices where saved[index].status.isActive {
             saved[index].status = .failed
             saved[index].failureKind = .interrupted
@@ -299,13 +330,15 @@ struct DownloadJob: Sendable {
             mediaURL = found.page
         case .local(let url):
             try files.copyItem(at: url, to: staged)
+        case .inline(let data):
+            try data.write(to: staged)
         }
 
         let details = try inspect(staged, found: found, mime: mime, mediaURL: mediaURL)
         let page = payload.page ?? found.page ?? payload.sourceURL
         let site = page.map(FileNaming.siteName) ?? "web"
         let title = [payload.isPhoto ? payload.pageTitle : nil, found.title, payload.pageTitle, payload.altText,
-                     mediaURL?.deletingPathExtension().lastPathComponent].compactMap { $0 }.first { !FileNaming.clean($0).isEmpty }
+                     mediaURL.map(FileNaming.title)].compactMap { $0 }.first { !FileNaming.clean($0).isEmpty }
             ?? details.type.rawValue
 
         try Task.checkCancellation()
@@ -346,10 +379,21 @@ struct DownloadJob: Sendable {
 
     static func describe(_ error: Error) -> DownloadFailure {
         if let failure = error as? DownloadFailure { return failure }
-        if Web.isNetworkLoss(error) { return DownloadFailure(.network, "The network connection was lost") }
-        if let error = error as? CocoaError {
-            return DownloadFailure(.disk, error.code == .fileWriteOutOfSpace ? "The disk is full" : "Void can't write to the download folder")
+        if Web.isNetworkLoss(error) { return DownloadFailure(.network, Web.reason(error)) }
+        // The real cause is often wrapped inside a more general error.
+        let causes = sequence(first: error as NSError) { $0.userInfo[NSUnderlyingErrorKey] as? NSError }
+        if causes.contains(where: { $0.domain == NSPOSIXErrorDomain && [ENOSPC, EDQUOT].contains(Int32($0.code))
+            || $0.domain == NSCocoaErrorDomain && $0.code == NSFileWriteOutOfSpaceError }) {
+            return DownloadFailure(.disk, "The disk is full")
         }
-        return DownloadFailure(.site, "The site did not allow the download")
+        if error is CocoaError { return DownloadFailure(.disk, "Void can't write to the download folder") }
+        switch (error as? URLError)?.code {
+        case .cannotCreateFile, .cannotOpenFile, .cannotWriteToFile, .cannotCloseFile, .cannotMoveFile:
+            return DownloadFailure(.disk, "Void can't write to the disk")
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
+            return DownloadFailure(.site, "Void can't connect to that site securely")
+        default:
+            return DownloadFailure(.site, "The site did not allow the download")
+        }
     }
 }

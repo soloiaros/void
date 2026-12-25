@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     private lazy var permissions = Permissions(settings: settings)
     private let drags = DragMonitor()
     private let popover = NSPopover()
+    private let openings = Openings()
     private var statusItem: NSStatusItem!
     private var outsideClicks: Any?
     private var changes: AnyCancellable?
@@ -29,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
         popover.behavior = .applicationDefined // the void has to stay clickable while this is open
         popover.delegate = self
-        let dropdown = NSHostingController(rootView: DropdownView(settings: settings, downloads: downloads, tweaks: tweaks, actions: DropdownActions(
+        let dropdown = NSHostingController(rootView: DropdownView(settings: settings, downloads: downloads, tweaks: tweaks, openings: openings, actions: DropdownActions(
             chooseFolder: { [weak self] in self?.chooseFolder() },
             showPermissions: { [weak self] in self?.showPermissions() },
             setLaunchAtLogin: { [settings] on in
@@ -45,7 +46,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         popover.contentViewController = dropdown
 
         drags.onBegin = { [weak self] screen, app in self?.theVoid.dragBegan(on: screen, from: app) }
-        drags.onEnd = { [weak self] in self?.theVoid.dragEnded() }
+        drags.onScreen = { [weak self] screen in self?.theVoid.dragMoved(to: screen) }
+        drags.onEnd = { [weak self] place in self?.theVoid.dragEnded(at: place) }
         theVoid.firstAddress = { [drags] in drags.firstAddress }
         drags.start()
 
@@ -62,16 +64,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
         UNUserNotificationCenter.current().delegate = self
         NSApp.servicesProvider = self
-        let isInstalled = AppHome.isInstalled(Bundle.main.bundleURL)
-        if !isInstalled, !settings.welcomeSeen || AppHome.isTemporary(Bundle.main.bundleURL) { showInstall() } else { begin() }
+        let app = Bundle.main.bundleURL, isBack = settings.awaitsScreen && ScreenBehind.isAllowed
+        if isBack { settings.awaitsScreen = false }
+        switch FirstWindow.choose(isInstalled: AppHome.isInstalled(app), isTemporary: AppHome.isTemporary(app), welcomeSeen: settings.welcomeSeen, isBack: isBack) {
+        case .install: showInstall()
+        case .welcome, .nothing: begin()
+        case .permissions:
+            begin()
+            showPermissions()
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !popover.isShown { toggleDropdown() }
+        // Void has no icon in the Dock, so a window that is lost behind others is brought back this way.
+        if let window = ["install", "welcome", "permissions"].lazy.compactMap({ self.windows[$0] }).first(where: \.isVisible) {
+            bringForward(window)
+        } else if !popover.isShown { toggleDropdown() }
         return false
     }
 
-    func applicationWillTerminate(_ notification: Notification) { downloads.cancelAll() }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard downloads.activeCount > 0 else { return .terminateNow }
+        var hasReplied = false
+        func reply() {
+            guard !hasReplied else { return }
+            hasReplied = true
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        Task { await downloads.close(); reply() }
+        // A helper that won't stop must not keep Void open.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { reply() }
+        return .terminateLater
+    }
 
     private func refresh() {
         statusItem.button?.image = StatusIcon.image(progress: downloads.overallProgress)
@@ -86,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         let anchor = self.anchor
         if popover.isShown { return popover.performClose(nil) }
         NSApp.activate()
+        openings.count += 1
         // Placed at its real size: a popover that grows after it opens slides off the top of the screen.
         if let content = popover.contentViewController?.view {
             content.layoutSubtreeIfNeeded()
@@ -94,6 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         if let window = popover.contentViewController?.view.window {
             window.makeKey()
+            // Otherwise the keyboard starts out on "Clear history", one press of the space bar from losing it.
+            DispatchQueue.main.async { window.makeFirstResponder(nil) }
             theVoid.dropdown = window.frame
             // It grows when a section is opened, and may then reach the void.
             let center = NotificationCenter.default
@@ -191,7 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     private func showWelcome() {
-        present("welcome", title: "Welcome to Void", WelcomeView(permissions: permissions) { [weak self] in
+        present("welcome", title: "Welcome to Void", WelcomeView(permissions: permissions, settings: settings) { [weak self] in
             guard let self else { return }
             settings.welcomeSeen = true
             launchAtLoginByDefault()
@@ -227,8 +254,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             windows[key] = window
             return window
         }()
+        bringForward(window)
+    }
+
+    private func bringForward(_ window: NSWindow) {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless() // macOS may keep System Settings in front when it restarts Void
     }
 
     // MARK: Services menu
