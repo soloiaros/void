@@ -40,7 +40,7 @@ struct DemoScript {
             scene.swallow(from: scene.pointer ?? start, half: half)
         } else if time > 4.5 {
             scene.stage = .hidden
-        } else if time > release + Double(VoidScene.fallTime) {
+        } else if time > release + Double(scene.fallTime) {
             scene.stage = .working
             scene.progress = time < 3.4 ? nil : min((time - 3.4) / 0.8, 1)
         }
@@ -117,7 +117,7 @@ final class DemoStage: NSView, MTKViewDelegate {
         let frame = metal.frame
         let place = SIMD4(Float(frame.minX / bounds.width), Float((bounds.height - frame.maxY) / bounds.height),
                           Float(frame.width / bounds.width), Float(frame.height / bounds.height))
-        renderer.draw(scene.uniforms(view: pixels, scale: pixels.x / Float(max(frame.width, 1)), screen: place), pass, buffer)
+        renderer.draw(scene.uniforms(view: pixels, scale: pixels.x / Float(max(frame.width, 1)), screen: place), scene.tweaks, pass, buffer)
         buffer.present(drawable)
         buffer.commit()
     }

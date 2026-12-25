@@ -35,8 +35,8 @@ final class VoidCanvas: NSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func apply(_ mode: VoidModel.Mode, diameter: CGFloat) {
-        hole.scene.baseShadow = VoidScene.shadowRadius(diameter: diameter)
+    func apply(_ mode: VoidModel.Mode, diameter: CGFloat, tweaks: TweakValues) {
+        apply(tweaks, diameter: diameter)
         switch mode {
         case .hidden, .failed: hole.scene.stage = .hidden
         case .placing: hole.scene.stage = .resting
@@ -51,6 +51,11 @@ final class VoidCanvas: NSView {
         if mode != .hidden { hole.start() }
     }
 
+    func apply(_ tweaks: TweakValues, diameter: CGFloat) {
+        hole.scene.tweaks = tweaks
+        hole.scene.baseShadow = VoidScene.shadowRadius(diameter: diameter)
+    }
+
     /// Only the open void bends the screen; the small progress ring doesn't need to.
     func look(on screen: NSScreen?) {
         switch model.mode {
@@ -58,6 +63,8 @@ final class VoidCanvas: NSView {
         default: break
         }
     }
+
+    var fallTime: Double { Double(hole.scene.fallTime) }
 
     func rest() { hole.stop() }
     func prepare() { hole.prepare() }
@@ -72,7 +79,7 @@ final class VoidCanvas: NSView {
     }
 
     /// A little past the edge of the bending, so whatever is let go where the screen looks bent falls in.
-    private var reach: Float { hole.scene.baseShadow * 6.6 }
+    private var reach: Float { hole.scene.baseShadow * VoidScene.extent(hole.scene.tweaks) * 1.36 }
 
     /// Close enough for the void to take hold of what is let go.
     var isPointerInReach: Bool { length(pointer) < reach }
@@ -83,8 +90,8 @@ final class VoidCanvas: NSView {
         hole.scene.pointer = pointer
         let isOver: Bool
         switch model.mode {
-        case .working: isOver = length(pointer - hole.scene.offset) < VoidScene.workingShadow * 1.4
-        case .placing: isOver = grab != nil || length(pointer) < hole.scene.baseShadow * 2.9
+        case .working: isOver = length(pointer - hole.scene.offset) < hole.scene.tweaks["progressSize"] * 1.4
+        case .placing: isOver = grab != nil || length(pointer) < hole.scene.baseShadow * hole.scene.tweaks["bendRadius"] * 1.07
         default: return
         }
         if model.isPointerOver != isOver { model.isPointerOver = isOver }

@@ -84,7 +84,7 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
         if scene.hasScreen, scene.isDoneBending { bends(false) }
         guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable else { return buffer.commit() }
         let pixels = SIMD2(Float(drawable.texture.width), Float(drawable.texture.height))
-        renderer.draw(scene.uniforms(view: pixels, scale: pixels.x / Float(max(bounds.width, 1)), screen: place), pass, buffer)
+        renderer.draw(scene.uniforms(view: pixels, scale: pixels.x / Float(max(bounds.width, 1)), screen: place), scene.tweaks, pass, buffer)
         #if DEBUG
         if ProcessInfo.processInfo.environment["VOID_TIMING"] != nil {
             let shadow = scene.shadow, lens = scene.hasScreen

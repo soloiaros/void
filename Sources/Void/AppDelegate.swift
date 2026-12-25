@@ -8,8 +8,9 @@ import VoidCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNotificationCenterDelegate {
     private let settings = VoidSettings()
+    private let tweaks = TweakSettings(defaults: Profile.defaults)
     private lazy var downloads = DownloadManager { [settings] in settings.folder }
-    private lazy var theVoid = VoidController(settings: settings, downloads: downloads)
+    private lazy var theVoid = VoidController(settings: settings, tweaks: tweaks, downloads: downloads)
     private lazy var permissions = Permissions(settings: settings)
     private let drags = DragMonitor()
     private let popover = NSPopover()
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         downloads.objectWillChange.merge(with: settings.objectWillChange).receive(on: RunLoop.main)
             .sink { [weak self] in self?.refresh() }.store(in: &watches)
         settings.$size.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.theVoid.sizeChanged() }.store(in: &watches)
+        tweaks.$values.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.theVoid.tweaksChanged() }.store(in: &watches)
         refresh()
 
         UNUserNotificationCenter.current().delegate = self

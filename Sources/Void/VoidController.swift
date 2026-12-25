@@ -10,6 +10,7 @@ final class VoidController {
 
     private let settings: VoidSettings
     private let downloads: DownloadManager
+    private let tweaks: TweakSettings
     private let model = VoidModel()
     private let panel: VoidPanel
     private let canvas: VoidCanvas
@@ -22,8 +23,9 @@ final class VoidController {
     private let gulpSound = NSSound(named: "Bottle")
     private var showing = 0 // changes on every new state, so a late timer can tell it is out of date
 
-    init(settings: VoidSettings, downloads: DownloadManager) {
+    init(settings: VoidSettings, tweaks: TweakSettings, downloads: DownloadManager) {
         self.settings = settings
+        self.tweaks = tweaks
         self.downloads = downloads
         canvas = VoidCanvas(model: model)
         panel = VoidPanel(canvas)
@@ -103,7 +105,7 @@ final class VoidController {
         }
         let id = downloads.add(payload)
         tracked = id
-        after(Double(VoidScene.fallTime)) { [weak self] in
+        after(canvas.fallTime) { [weak self] in
             // A small file can be finished before the gulp is.
             guard let self, tracked == id, !downloads.drop(id).isEmpty else { return }
             if let outcome = downloads.outcome(ofDrop: id) { showResult(outcome) } else { show(.working(downloads.progress(ofDrop: id))) }
@@ -166,6 +168,13 @@ final class VoidController {
 
     func sizeChanged() { if isPlacing { show(.placing) } }
 
+    /// Shows a changed shader setting at once, whatever the void is doing.
+    func tweaksChanged() {
+        model.diameter = diameter
+        canvas.apply(tweaks.values, diameter: diameter)
+        if model.mode != .hidden, panel.frame.size != frame.size { panel.setFrame(frame, display: true) }
+    }
+
     var canMove: Bool { model.mode == .placing }
 
     func dropped(at center: NSPoint) {
@@ -195,7 +204,7 @@ final class VoidController {
 
     private func show(_ mode: VoidModel.Mode) {
         showing += 1
-        model.diameter = settings.size.diameter
+        model.diameter = diameter
         panel.setFrame(frame, display: true)
         if case .failed = mode { model.labelShift = labelShift }
         model.mode = mode
@@ -205,7 +214,7 @@ final class VoidController {
         case .failed, .succeeded: panel.ignoresMouseEvents = true
         default: panel.ignoresMouseEvents = false
         }
-        canvas.apply(mode, diameter: settings.size.diameter)
+        canvas.apply(mode, diameter: diameter, tweaks: tweaks.values)
         panel.orderFrontRegardless()
         canvas.look(on: current)
     }
@@ -218,7 +227,7 @@ final class VoidController {
         showing += 1
         model.mode = .hidden
         panel.ignoresMouseEvents = true
-        canvas.apply(.hidden, diameter: settings.size.diameter)
+        canvas.apply(.hidden, diameter: diameter, tweaks: tweaks.values)
         after(0.75) { [weak self] in
             self?.panel.orderOut(nil)
             self?.canvas.rest()
@@ -238,15 +247,17 @@ final class VoidController {
         screen.flatMap { NSScreen.screens.contains($0) ? $0 : nil } ?? NSScreen.main ?? NSScreen.screens.first
     }
 
+    private var diameter: CGFloat { settings.size.diameter * CGFloat(tweaks.values["size"]) }
+
     /// Where the middle of the void may be. The bending reaches further out and may run off the edge of the display.
     private func room(on screen: NSScreen?) -> NSRect {
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let margin = settings.size.diameter * 0.62
+        let margin = diameter * 0.62
         return area.insetBy(dx: min(margin, area.width / 2 - 1), dy: min(margin, area.height / 2 - 1))
     }
 
     private var frame: NSRect {
-        let room = room(on: current), side = VoidScene.viewSide(diameter: settings.size.diameter)
+        let room = room(on: current), side = VoidScene.viewSide(diameter: diameter, tweaks.values)
         return NSRect(x: room.minX + room.width * settings.anchor.x - side / 2,
                       y: room.minY + room.height * settings.anchor.y - side / 2, width: side, height: side)
     }

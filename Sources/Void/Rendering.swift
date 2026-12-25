@@ -1,4 +1,5 @@
 import AppKit
+import VoidCore
 
 /// Pictures made without opening a window: the app icon, and a frame-by-frame preview for checking the look.
 @MainActor
@@ -28,7 +29,7 @@ enum Rendering {
         uniforms.time = 47
         uniforms.lens = 1
         uniforms.hasScreen = 1
-        guard let hole = renderer.image(uniforms) else { return false }
+        guard let hole = renderer.image(uniforms, TweakValues()) else { return false }
         context.draw(hole, in: tile)
         return write(context, to: file)
     }
@@ -40,17 +41,17 @@ enum Rendering {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         renderer.look(at: screen)
         renderer.item = renderer.texture(from: card)
+        var scene = VoidScene()
         let size = CGSize(width: screen.width, height: screen.height)
-        let side = VoidScene.viewSide(diameter: 150) * scale, middle = CGPoint(x: size.width * 0.6, y: size.height * 0.5)
+        let side = VoidScene.viewSide(diameter: 150, scene.tweaks) * scale, middle = CGPoint(x: size.width * 0.6, y: size.height * 0.5)
         let frame = CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side)
         let place = SIMD4(Float(frame.minX / size.width), Float(frame.minY / size.height), Float(side / size.width), Float(side / size.height))
-        var scene = VoidScene()
         scene.hasScreen = true
         var script = DemoScript(start: SIMD2(-290, 110), half: SIMD2(72, 49.5))
         for index in 0..<Int(DemoScript.length * rate) {
             let held = script.play(&scene, at: Double(index) / rate, step: Float(1 / rate))
             guard let context = canvas(screen.width, screen.height),
-                  let hole = renderer.image(scene.uniforms(view: SIMD2(repeating: Float(side)), scale: Float(scale), screen: place)) else { return false }
+                  let hole = renderer.image(scene.uniforms(view: SIMD2(repeating: Float(side)), scale: Float(scale), screen: place), scene.tweaks) else { return false }
             context.draw(screen, in: CGRect(origin: .zero, size: size))
             context.draw(hole, in: CGRect(x: frame.minX, y: size.height - frame.maxY, width: side, height: side))
             if let held {
@@ -64,7 +65,7 @@ enum Rendering {
     }
 
     /// One frame with the hole at a chosen size and place, all in pixels, for comparing with a reference.
-    static func still(over picture: URL, to file: URL, x: Float, y: Float, shadow: Float, time: Float) -> Bool {
+    static func still(over picture: URL, to file: URL, x: Float, y: Float, shadow: Float, time: Float, tweaks: TweakValues) -> Bool {
         guard let screen = NSImage(contentsOf: picture)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let renderer = VoidRenderer(), let context = canvas(screen.width, screen.height) else { return false }
         renderer.look(at: screen)
@@ -75,7 +76,7 @@ enum Rendering {
         uniforms.time = time
         uniforms.lens = 1
         uniforms.hasScreen = 1
-        guard let hole = renderer.image(uniforms) else { return false }
+        guard let hole = renderer.image(uniforms, tweaks) else { return false }
         let all = CGRect(x: 0, y: 0, width: screen.width, height: screen.height)
         context.draw(screen, in: all)
         context.draw(hole, in: all)

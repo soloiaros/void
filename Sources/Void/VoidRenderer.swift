@@ -1,5 +1,6 @@
 import AppKit
 import MetalKit
+import VoidCore
 
 /// Turns a `VoidScene` into pixels, on screen or into an image.
 final class VoidRenderer {
@@ -21,7 +22,7 @@ final class VoidRenderer {
             #if DEBUG // lets the shader be tuned without building again
             if let file = ProcessInfo.processInfo.environment["VOID_SHADER"] { source = try String(contentsOfFile: file, encoding: .utf8) }
             #endif
-            let library = try device.makeLibrary(source: source, options: nil)
+            let library = try device.makeLibrary(source: Tweak.metal + source, options: nil)
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = library.makeFunction(name: "voidVertex")
             descriptor.fragmentFunction = library.makeFunction(name: "voidFragment")
@@ -55,13 +56,14 @@ final class VoidRenderer {
 
     func lookAway() { screen = nil }
 
-    func draw(_ uniforms: VoidScene.Uniforms, _ pass: MTLRenderPassDescriptor, _ buffer: MTLCommandBuffer) {
+    func draw(_ uniforms: VoidScene.Uniforms, _ tweaks: TweakValues, _ pass: MTLRenderPassDescriptor, _ buffer: MTLCommandBuffer) {
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         var values = uniforms
         if screen == nil { values.hasScreen = 0 }
         if item == nil { values.itemShown = 0 }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&values, length: MemoryLayout<VoidScene.Uniforms>.stride, index: 0)
+        encoder.setFragmentBytes(tweaks.floats, length: MemoryLayout<Float>.stride * tweaks.floats.count, index: 1)
         encoder.setFragmentTexture(screen ?? blank, index: 0)
         encoder.setFragmentTexture(item ?? blank, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -84,7 +86,7 @@ final class VoidRenderer {
     }
 
     /// One frame as an image: for the app icon, and for checking the look without a window.
-    func image(_ uniforms: VoidScene.Uniforms) -> CGImage? {
+    func image(_ uniforms: VoidScene.Uniforms, _ tweaks: TweakValues) -> CGImage? {
         let width = Int(uniforms.view.x), height = Int(uniforms.view.y)
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
         descriptor.usage = [.renderTarget, .shaderRead]
@@ -95,7 +97,7 @@ final class VoidRenderer {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        draw(uniforms, pass, buffer)
+        draw(uniforms, tweaks, pass, buffer)
         buffer.commit()
         buffer.waitUntilCompleted()
         texture.getBytes(data, bytesPerRow: context.bytesPerRow, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
