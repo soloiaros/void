@@ -50,6 +50,7 @@ final class VoidController {
         early.forget()
         VoidLog.drag("began in \(app?.bundleIdentifier ?? "?")")
         show(.inviting)
+        canvas.leaveOutWhatIsDragged()
     }
 
     /// Opens again on the display the drag has gone over to.
@@ -58,6 +59,7 @@ final class VoidController {
         self.screen = screen
         canvas.rest()
         show(.inviting)
+        canvas.leaveOutWhatIsDragged()
     }
 
     func dragEnded() {

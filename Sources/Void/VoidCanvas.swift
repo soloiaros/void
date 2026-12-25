@@ -73,6 +73,8 @@ final class VoidCanvas: NSView {
         }
     }
 
+    func leaveOutWhatIsDragged() { hole.leaveOutWhatIsDragged() }
+
     var fallTime: Double { Double(hole.scene.fallTime) }
 
     func rest() { hole.stop() }

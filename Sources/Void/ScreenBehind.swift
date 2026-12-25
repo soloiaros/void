@@ -23,6 +23,7 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private var latest: Frame?
     private var isWatching = false
     private var stream: SCStream?
+    private var hasStarted = false // until then, a new filter is lost
     private var display: CGDirectDisplayID?
     @MainActor private var filters: [CGDirectDisplayID: SCContentFilter] = [:]
 
@@ -63,12 +64,43 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
             let stream = SCStream(filter: filter, configuration: Self.configuration(size), delegate: self)
             guard (try? stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frames)) != nil else { return }
             self.stream = stream
-            do { try await stream.startCapture() } catch {
+            do {
+                try await stream.startCapture()
+                if self.stream === stream { hasStarted = true }
+            } catch {
                 filters[id] = nil // out of date, so look everything up again next time
                 if self.stream === stream { hide() }
             }
             if self.stream !== stream { try? await stream.stopCapture() }
         }
+    }
+
+    /// Leaves out the picture that follows the pointer during a drag. Otherwise the void bends that as well,
+    /// and a ghost trails behind the real thing. macOS puts the picture up shortly after the drag begins, so this looks a few times.
+    @MainActor func leaveOutWhatIsDragged(without window: NSWindow) async {
+        for _ in 0..<12 {
+            let dragged = Self.draggedWindows()
+            if let stream, hasStarted, let id = display, !dragged.isEmpty {
+                guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+                      let screen = content.displays.first(where: { $0.displayID == id }), self.stream === stream else { return }
+                let own = CGWindowID(window.windowNumber)
+                let hidden = content.windows.filter { $0.windowID == own || dragged.contains($0.windowID) }
+                do {
+                    try await stream.updateContentFilter(SCContentFilter(display: screen, excludingWindows: hidden))
+                    VoidLog.drag("left \(hidden.count { $0.windowID != own }) of \(dragged.count) dragged pictures out of the screen behind")
+                } catch { VoidLog.drag("could not leave the dragged picture out") }
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+        VoidLog.drag("found no dragged picture to leave out")
+    }
+
+    /// Windows on the level macOS keeps for what is being dragged.
+    private static func draggedWindows() -> Set<CGWindowID> {
+        let level = Int(CGWindowLevelForKey(.draggingWindow))
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[CFString: Any]] ?? []
+        return Set(windows.filter { $0[kCGWindowLayer] as? Int == level }.compactMap { $0[kCGWindowNumber] as? CGWindowID })
     }
 
     @MainActor func hide() {
@@ -79,6 +111,7 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         }
         stream?.stopCapture { _ in }
         stream = nil
+        hasStarted = false
     }
 
     private static func configuration(_ size: CGSize) -> SCStreamConfiguration {

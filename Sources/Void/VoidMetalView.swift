@@ -61,6 +61,11 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
         }
     }
 
+    func leaveOutWhatIsDragged() {
+        guard let window, let behind else { return }
+        Task { await behind.leaveOutWhatIsDragged(without: window) }
+    }
+
     /// Draws what is being dragged from now on. Where it is comes from `scene.held`.
     func hold(_ image: CGImage) { renderer?.item = renderer?.texture(from: image) }
 
