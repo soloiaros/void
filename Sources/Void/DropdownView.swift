@@ -33,11 +33,14 @@ struct DropdownView: View {
             recent
             Divider().padding(.vertical, 10)
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Void size")
-                    Spacer()
-                    Picker("Void size", selection: $settings.size) { ForEach(VoidSize.allCases, id: \.self) { Text($0.label) } }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Void size")
+                        Spacer()
+                        Picker("Void size", selection: $settings.size) { ForEach(VoidSize.allCases, id: \.self) { Text($0.label) } }
+                            .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    }
+                    Text("Drag the void to where you want it. It opens there from now on.").font(.caption).foregroundStyle(.secondary)
                 }
                 HStack {
                     Text("Save to")
