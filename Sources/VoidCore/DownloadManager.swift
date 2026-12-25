@@ -276,8 +276,10 @@ struct DownloadJob: Sendable {
             return (.video, ext, nil, nil)
         }
         if mime.contains("svg") { return (.photo, "svg", nil, nil) }
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let size = Web.pixelSize(source) else { throw DownloadFailure.noMedia }
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { throw DownloadFailure.noMedia }
+        // Asked before the size: once the size has been read, macOS calls an HDR JPEG a HEIC.
         let type = (CGImageSourceGetType(source) as String?).flatMap { UTType($0) }
+        guard let size = Web.pixelSize(source) else { throw DownloadFailure.noMedia }
         let ext = type == .jpeg ? "jpg" : (type?.preferredFilenameExtension ?? "jpg")
         return (CGImageSourceGetCount(source) > 1 && type != .heic ? .animation : .photo, ext, size.width, size.height)
     }
