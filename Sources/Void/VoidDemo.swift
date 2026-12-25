@@ -1,5 +1,4 @@
 import AppKit
-import MetalKit
 import SwiftUI
 
 /// A small loop for the welcome window: something is dragged from a page and falls into the real void.
@@ -49,77 +48,34 @@ struct DemoScript {
     }
 }
 
-final class DemoStage: NSView, MTKViewDelegate {
+/// The welcome window's stage: a pretend web page, and something being dragged off it.
+final class DemoStage: VoidStage {
     private let asset: VoidDemo.Asset
-    private let renderer = VoidRenderer()
-    private let page = CALayer()
-    private let item = CALayer()
-    private let metal: MTKView
-    private var scene = VoidScene()
     private var script: DemoScript?
-    private var began = CACurrentMediaTime(), last = CACurrentMediaTime()
+    private var began = CACurrentMediaTime()
 
     init(asset: VoidDemo.Asset) {
         self.asset = asset
-        metal = MTKView(frame: .zero, device: renderer?.device)
-        super.init(frame: .zero)
-        wantsLayer = true
+        super.init()
         layer?.cornerRadius = 12
-        layer?.masksToBounds = true
-        layer?.addSublayer(page)
-        layer?.addSublayer(item)
-        metal.layer?.isOpaque = false
-        (metal.layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
-        metal.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        metal.delegate = self
-        addSubview(metal)
-        scene.isCalm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         scene.baseShadow = 19
         setAccessibilityElement(false)
     }
 
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-
     override func layout() {
         super.layout()
-        guard bounds.width > 10, page.frame != bounds, let renderer else { return }
-        let picture = DemoPage.picture(size: bounds.size, asset: asset), card = DemoPage.item(asset)
-        page.frame = bounds
-        page.contents = picture
-        if let picture { renderer.look(at: picture) }
-        if let card { renderer.item = renderer.texture(from: card) }
+        guard bounds.width > 10, page.frame != bounds else { return }
         let size = DemoPage.itemSize(asset), start = DemoPage.itemStart(asset, in: bounds.size)
-        item.contents = card
-        item.bounds = CGRect(origin: .zero, size: size)
-        let hole = CGPoint(x: bounds.width * 0.76, y: bounds.height * 0.46), side = CGFloat(scene.baseShadow) * 15
-        metal.frame = NSRect(x: hole.x - side / 2, y: hole.y - side / 2, width: side, height: side)
+        let hole = CGPoint(x: bounds.width * 0.76, y: bounds.height * 0.46)
+        set(DemoPage.picture(size: bounds.size, asset: asset), item: DemoPage.item(asset), size: size, hole: hole)
         script = DemoScript(start: SIMD2(Float(start.x - hole.x), Float(hole.y - start.y)),
                             half: SIMD2(Float(size.width), Float(size.height)) / 2)
     }
 
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
-
-    func draw(in view: MTKView) {
+    override func play(_ step: Float) -> SIMD2<Float>? {
         let now = CACurrentMediaTime()
-        let step = Float(min(now - last, 0.05))
-        last = now
         if now - began > DemoScript.length { began = now }
-        scene.hasScreen = true
-        let held = script?.play(&scene, at: now - began, step: step)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        item.isHidden = held == nil
-        if let held { item.position = CGPoint(x: metal.frame.midX + CGFloat(held.x), y: metal.frame.midY - CGFloat(held.y)) }
-        CATransaction.commit()
-        guard let renderer, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-              let buffer = renderer.queue.makeCommandBuffer() else { return }
-        let pixels = SIMD2(Float(drawable.texture.width), Float(drawable.texture.height))
-        let frame = metal.frame
-        let place = SIMD4(Float(frame.minX / bounds.width), Float((bounds.height - frame.maxY) / bounds.height),
-                          Float(frame.width / bounds.width), Float(frame.height / bounds.height))
-        renderer.draw(scene.uniforms(view: pixels, scale: pixels.x / Float(max(frame.width, 1)), screen: place), scene.tweaks, pass, buffer)
-        buffer.present(drawable)
-        buffer.commit()
+        return script?.play(&scene, at: now - began, step: step)
     }
 }
 
