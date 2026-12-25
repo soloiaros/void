@@ -48,6 +48,17 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         ("https://img.example/p.jpg?w=400&q=80&id=7", "https://img.example/p.jpg?id=7"),
         ("https://site.example/_next/image?url=%2Fpics%2Fa.png&w=640&q=75", "https://site.example/pics/a.png"),
         ("https://site.example/cdn-cgi/image/width=300/pics/a.png", "https://site.example/pics/a.png"),
+        ("https://files.social.example/media_attachments/files/117/8/small/7e47.jpg", "https://files.social.example/media_attachments/files/117/8/original/7e47.jpg"),
+        ("https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:z7/bafk", "https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:z7/bafk"),
+        ("https://m.media-amazon.com/images/M/MV5B@._V1_SX300.jpg", "https://m.media-amazon.com/images/M/MV5B@.jpg"),
+        ("https://m.media-amazon.com/images/I/61zA._AC_SX679_.jpg", "https://m.media-amazon.com/images/I/61zA.jpg"),
+        ("https://miro.medium.com/v2/resize:fit:700/format:webp/1*8E6L-z_U.png", "https://miro.medium.com/1*8E6L-z_U.png"),
+        ("https://cdn-images-1.medium.com/fit/c/150/150/1*8E6L.png", "https://miro.medium.com/1*8E6L.png"),
+        ("https://substackcdn.com/image/fetch/$s_!kCh0!,w_848,c_limit,f_auto/https%3A%2F%2Fa.example%2Fp_848x544.jpeg", "https://substackcdn.com/image/fetch/https%3A%2F%2Fa.example%2Fp_848x544.jpeg"),
+        ("https://static.wixstatic.com/media/53d6~mv2.jpg/v1/fill/w_300,h_200,al_c/name.jpg", "https://static.wixstatic.com/media/53d6~mv2.jpg"),
+        ("https://i0.wp.com/site.example/2026/a.png?resize=1024%2C703&ssl=1", "https://site.example/2026/a.png"),
+        ("https://1.bp.blogspot.com/-x/Y/AAA/s320/pic.jpg", "https://1.bp.blogspot.com/-x/Y/AAA/s0/pic.jpg"),
+        ("https://blogger.googleusercontent.com/img/b/R29v/AVv/w640-h360/pic.png", "https://blogger.googleusercontent.com/img/b/R29v/AVv/s0/pic.png"),
     ])
     func findsTheFullSizeAddress(given: String, expected: String) {
         #expect(OriginalImage.guesses(for: url(given)).contains(url(expected)))
