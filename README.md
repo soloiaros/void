@@ -14,6 +14,8 @@ Videos need `yt-dlp` and `ffmpeg`. Void finds them if Homebrew installed them:
 
     brew install yt-dlp ffmpeg
 
+Void saves the sharpest version a site has. When that version is in a format your Mac can't play, such as VP9 from Instagram, Void converts it at the same size and marks it **Converted** in the dropdown.
+
 ## Build it
 
     scripts/build-app.sh

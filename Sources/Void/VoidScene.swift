@@ -36,12 +36,16 @@ struct VoidScene {
         let outer = tweaks["gasOuter"], gas = 1.02 * outer / (2.598 * (1 - 1 / outer).squareRoot())
         return max(tweaks["bendRadius"] * tweaks["bendReach"], gas, tweaks["hole"] + 0.3)
     }
-    /// Room for the whole lens at its largest, leaning included.
-    static func viewSide(diameter: CGFloat, _ tweaks: TweakValues) -> CGFloat {
+    /// How far from its place any of it ever gets, in points: the whole lens at its largest, leaning included.
+    static func reach(diameter: CGFloat, _ tweaks: TweakValues) -> CGFloat {
         let excite = tweaks["excite"]
-        let room = extent(tweaks) * (openSize + tweaks["swell"]) * (1 + beating * excite)
-            + max(tweaks["lean"] + trembling * excite * excite, tweaks["wander"]) + 0.565
-        return (CGFloat(unit(diameter: diameter) * room) * 2).rounded()
+        let units = extent(tweaks) * (openSize + tweaks["swell"]) * (1 + beating * excite)
+            + max(tweaks["lean"] + trembling * excite * excite, tweaks["wander"])
+        return CGFloat(unit(diameter: diameter) * units)
+    }
+    /// Room for all of that.
+    static func viewSide(diameter: CGFloat, _ tweaks: TweakValues) -> CGFloat {
+        ((reach(diameter: diameter, tweaks) + CGFloat(unit(diameter: diameter)) * 0.565) * 2).rounded()
     }
     /// How large it is with nothing near, next to its size at rest.
     private static let openSize: Float = 0.94
@@ -212,6 +216,21 @@ struct VoidScene {
         }
         twist += (1.5 * grip * grip * tweaks["twist"] - twist) * min(dt * 8, 1)
     }
+
+    /// What it sounds like right now. At rest and as a progress ring it is quiet.
+    var voice: VoidVoice.State {
+        var out = VoidVoice.State()
+        guard stage == .inviting || fall != nil else { return out }
+        out.open = min(shadow / unit, 1.2)
+        out.closeness = closeness
+        out.grip = fall != nil ? 1 : held.map { grip(on: $0) } ?? 0
+        out.pulse = sin(beat)
+        out.horizon = horizon
+        return out
+    }
+
+    /// Seconds from letting go until the last of it passes the horizon.
+    var horizon: Float { Fall.gone / tweaks["swallowSpeed"] }
 
     /// `view` is the size in pixels, `scale` pixels per point, `screen` where the view sits on the display as fractions.
     func uniforms(view: SIMD2<Float>, scale: Float, screen: SIMD4<Float>) -> Uniforms {

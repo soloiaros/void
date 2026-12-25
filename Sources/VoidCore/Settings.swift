@@ -18,17 +18,17 @@ public struct VoidAnchor: Codable, Equatable, Sendable {
 
     public static let bottomRight = VoidAnchor(x: 1, y: 0)
 
-    /// Moves to the nearest edge, and into the corner when close to one.
-    public func snapped(width: Double, height: Double) -> VoidAnchor {
-        let distances = [x * width, (1 - x) * width, y * height, (1 - y) * height]
-        let nearest = distances.indices.min { distances[$0] < distances[$1] }!
-        func corner(_ value: Double) -> Double { value < 0.12 ? 0 : (value > 0.88 ? 1 : value) }
-        switch nearest {
-        case 0: return VoidAnchor(x: 0, y: corner(y))
-        case 1: return VoidAnchor(x: 1, y: corner(y))
-        case 2: return VoidAnchor(x: corner(x), y: 0)
-        default: return VoidAnchor(x: corner(x), y: 1)
-        }
+    /// Exactly where something was put, or as near as the room allows.
+    public init(_ point: CGPoint, in room: CGRect) {
+        self.init(x: room.width > 0 ? (point.x - room.minX) / room.width : 0.5, y: room.height > 0 ? (point.y - room.minY) / room.height : 0.5)
+    }
+
+    public func point(in room: CGRect) -> CGPoint { CGPoint(x: room.minX + room.width * x, y: room.minY + room.height * y) }
+
+    /// Where the middle of something may be so that all of it, `reach` in every direction, stays inside `area`.
+    /// On a display too small for that it stays in the middle.
+    public static func room(in area: CGRect, reach: CGFloat) -> CGRect {
+        area.insetBy(dx: min(reach, area.width / 2), dy: min(reach, area.height / 2))
     }
 }
 

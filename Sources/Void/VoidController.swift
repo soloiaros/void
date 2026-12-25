@@ -23,14 +23,16 @@ final class VoidController {
     private var isLetGoInReach = false
     private var early = EarlyLook()
     private var picked = -1 // the pasteboard's change count when something was last taken from it
-    private let gulpSound = NSSound(named: "Bottle")
+    private let sound: VoidSound
     private var showing = 0 // changes on every new state, so a late timer can tell it is out of date
 
-    init(settings: VoidSettings, tweaks: TweakSettings, downloads: DownloadManager) {
+    init(settings: VoidSettings, tweaks: TweakSettings, downloads: DownloadManager, sound: VoidSound) {
         self.settings = settings
         self.tweaks = tweaks
         self.downloads = downloads
+        self.sound = sound
         canvas = VoidCanvas(model: model)
+        canvas.sound = sound
         panel = VoidPanel(canvas)
         canvas.controller = self
         canvas.prepare()
@@ -57,6 +59,7 @@ final class VoidController {
         isLetGoInReach = false
         early.forget()
         VoidLog.drag("began in \(app?.bundleIdentifier ?? "?")")
+        sound.play(.open)
         show(.inviting)
         canvas.leaveOutWhatIsDragged()
     }
@@ -84,6 +87,7 @@ final class VoidController {
         if isLetGoInReach || (canvas.isInReach(place) && NSEvent.pressedMouseButtons & 1 == 0) { return pickUp() }
         isInviting = false
         early.forget()
+        sound.play(.leave)
         settleDown()
     }
 
@@ -148,10 +152,9 @@ final class VoidController {
     }
 
     private func gulp() {
-        // Waking the audio hardware can take half a second, so it must not hold up the drop.
-        if settings.playsSound, let gulpSound { DispatchQueue.global(qos: .userInitiated).async { gulpSound.play() } }
         show(.swallowing)
         canvas.swallow()
+        sound.play(.swallow)
     }
 
     private func begin(_ payload: DropPayload) {
@@ -205,6 +208,7 @@ final class VoidController {
 
     func cancelTracked() {
         guard case .working = model.mode, let tracked else { return }
+        sound.play(.leave)
         downloads.cancelDrop(tracked)
     }
 
@@ -242,8 +246,8 @@ final class VoidController {
         guard let screen = panel.screen ?? self.screen else { return }
         self.screen = screen
         let room = self.room(on: screen)
-        settings.anchor = VoidAnchor(x: (center.x - room.minX) / room.width, y: (center.y - room.minY) / room.height)
-            .snapped(width: room.width, height: room.height)
+        settings.anchor = VoidAnchor(center, in: room)
+        sound.play(.settle)
         glide()
         canvas.look(on: screen)
     }
@@ -278,6 +282,11 @@ final class VoidController {
         switch mode {
         case .failed, .succeeded: panel.ignoresMouseEvents = true
         default: panel.ignoresMouseEvents = false
+        }
+        switch mode {
+        case .succeeded: sound.play(.saved)
+        case .failed: sound.play(.failed)
+        default: break
         }
         canvas.apply(mode, diameter: diameter, tweaks: tweaks.values)
         panel.orderFrontRegardless()
@@ -315,16 +324,15 @@ final class VoidController {
 
     private var diameter: CGFloat { settings.size.diameter * CGFloat(tweaks.values["size"]) }
 
-    /// Where the middle of the void may be. The bending reaches further out and may run off the edge of the display.
+    /// Where the middle of the void may be: anywhere that all of it, bending included, is still on the display once it is excited.
     private func room(on screen: NSScreen?) -> NSRect {
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let margin = max(diameter * 0.62, CGFloat(tweaks.values["hole"] * VoidScene.unit(diameter: diameter)) * 1.04)
-        return area.insetBy(dx: min(margin, area.width / 2 - 1), dy: min(margin, area.height / 2 - 1))
+        return VoidAnchor.room(in: area, reach: VoidScene.reach(diameter: diameter, tweaks.values))
     }
 
     private var frame: NSRect {
         let room = room(on: current), side = VoidScene.viewSide(diameter: diameter, tweaks.values) + VoidCanvas.margin * 2
-        var middle = NSPoint(x: room.minX + room.width * settings.anchor.x, y: room.minY + room.height * settings.anchor.y)
+        var middle = settings.anchor.point(in: room)
         let clear = diameter * 0.75
         if isPlacing, let dropdown, dropdown.insetBy(dx: -clear, dy: -clear).contains(middle) {
             let left = dropdown.minX - clear

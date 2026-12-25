@@ -1,11 +1,14 @@
 import AppKit
 import MetalKit
+import VoidCore
 
 /// Shows the void over the live screen and keeps its scene moving.
 final class VoidMetalView: MTKView, MTKViewDelegate {
     var scene = VoidScene()
     /// Called before every frame, for things that follow the mouse.
     var onFrame: (() -> Void)?
+    /// Hears what the scene does.
+    var sound: VoidSound?
 
     private let renderer = VoidRenderer()
     private let behind: ScreenBehind?
@@ -39,6 +42,7 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
 
     func stop() {
         isPaused = true
+        sound?.hush()
         scene.reset()
         renderer?.item = nil
         renderer?.lookAway()
@@ -67,7 +71,7 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
     }
 
     /// What the pointer carries, once macOS has shown it.
-    var carried: CGImage? { behind?.carried }
+    var carried: DraggedPicture? { behind?.carried }
 
     /// Draws what is being dragged from now on. Where it is comes from `scene.held`.
     func hold(_ image: CGImage) { renderer?.item = renderer?.texture(from: image) }
@@ -89,6 +93,7 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
         let frame = behind?.take()
         scene.hasScreen = renderer.hasScreen || frame != nil
         scene.step(step)
+        listen()
         let pixels = SIMD2(Float(drawableSize.width), Float(drawableSize.height))
         guard pixels.x > 1, pixels.y > 1 else { return renderer.skip() }
         let uniforms = scene.uniforms(view: pixels, scale: pixels.x / Float(max(bounds.width, 1)), screen: place)
@@ -101,6 +106,14 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
         #endif
         renderer.present(on: layer, uniforms, scene.tweaks, seeing: frame, done: done)
         if scene.hasScreen, scene.isDoneBending { bends(false) }
+    }
+
+    private func listen() {
+        guard let sound else { return }
+        var voice = scene.voice
+        let place = place
+        voice.side = (place.x + place.z / 2) * 2 - 1
+        sound.follow(voice)
     }
 
     /// Where this view sits on its display, as fractions from the top left.

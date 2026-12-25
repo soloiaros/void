@@ -1,6 +1,7 @@
 import AppKit
 import Metal
 import ScreenCaptureKit
+import VoidCore
 
 /// A live picture of the display behind the void, so the void can bend it. Needs the Screen Recording permission.
 /// Frames go straight to the graphics card and are never saved or sent.
@@ -28,7 +29,7 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private var display: CGDirectDisplayID?
     @MainActor private var filters: [CGDirectDisplayID: SCContentFilter] = [:]
     /// What the pointer carries, as macOS shows it. Browsers rarely hand that picture over, or take a while to.
-    @MainActor private(set) var carried: CGImage?
+    @MainActor private(set) var carried: DraggedPicture?
     @MainActor private var search = 0 // the latest look for it; an earlier one stops
 
     /// Now and then macOS never answers a question about the screen. This stops waiting, so it can be asked again.
@@ -142,7 +143,7 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         if search == mine, !isLeftOut { VoidLog.drag("found no dragged picture to leave out") }
     }
 
-    private static func picture(of window: SCWindow) async -> CGImage? {
+    private static func picture(of window: SCWindow) async -> DraggedPicture? {
         let longest = max(window.frame.width, window.frame.height)
         guard longest > 1 else { return nil }
         let scale = min(2, 1024 / longest)
@@ -152,8 +153,9 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         configuration.colorSpaceName = CGColorSpace.displayP3
         configuration.ignoreShadowsSingleWindow = true
         configuration.showsCursor = false
-        return try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window),
-                                                           configuration: configuration)
+        let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window),
+                                                                configuration: configuration)
+        return image.flatMap { DraggedPicture(window: $0, scale: scale) }
     }
 
     /// Windows on the level macOS keeps for what is being dragged.

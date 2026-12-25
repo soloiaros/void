@@ -21,6 +21,8 @@ public struct VideoEngine: Sendable {
         return VideoEngine(ytdlp: ytdlp, ffmpeg: find("ffmpeg"))
     }
 
+    var playback: Playback? { ffmpeg.map(Playback.init) }
+
     struct Info: Sendable {
         let file: URL
         let title: String?
@@ -33,6 +35,7 @@ public struct VideoEngine: Sendable {
         let isOriginal: Bool
         /// Share of the total bytes in each part (picture, then sound).
         let weights: [Double]
+        var codecs: [String] = []
     }
 
     func probe(_ url: URL, folder: URL) async throws -> Info {
@@ -56,7 +59,7 @@ public struct VideoEngine: Sendable {
         if let ext = json["ext"] as? String, UTType(filenameExtension: ext)?.conforms(to: .image) == true { throw DownloadFailure.noMedia }
 
         let file = folder.appendingPathComponent("info.json")
-        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        try JSONSerialization.data(withJSONObject: Self.askingForVideo(json)).write(to: file)
         let height = json["height"] as? Int
         let tallest = all.filter { $0["has_drm"] as? Bool != true && ($0["vcodec"] as? String) != "none" }
             .compactMap { $0["height"] as? Int }.max()
@@ -69,7 +72,23 @@ public struct VideoEngine: Sendable {
             isGeneric: Self.isGeneric(json["extractor_key"] as? String),
             isOneOfSeveral: isOrdinaryPage && count > 1,
             width: json["width"] as? Int, height: height,
-            isOriginal: height == nil || tallest == nil || height! >= tallest!, weights: weights)
+            isOriginal: height == nil || tallest == nil || height! >= tallest!, weights: weights,
+            codecs: parts.flatMap { [$0["vcodec"], $0["acodec"]].compactMap { $0 as? String } })
+    }
+
+    /// yt-dlp asks for everything as if it were a web page, and some sites then send a page about the video instead of the video.
+    static func askingForVideo(_ value: Any) -> Any {
+        if let list = value as? [Any] { return list.map(askingForVideo) }
+        guard var fields = value as? [String: Any] else { return value }
+        for (key, inner) in fields {
+            if key == "http_headers", var headers = inner as? [String: Any] {
+                if (headers["Accept"] as? String)?.hasPrefix("text/html") == true { headers["Accept"] = "*/*" }
+                fields[key] = headers
+            } else if inner is [Any] || inner is [String: Any] {
+                fields[key] = askingForVideo(inner)
+            }
+        }
+        return fields
     }
 
     /// On a site for music, only having sound is the answer. On an ordinary page it is a clip next to whatever the page is about.
@@ -103,8 +122,8 @@ public struct VideoEngine: Sendable {
 
     private var common: [String] {
         var out = ["--ignore-config", "--no-warnings", "--no-cache-dir", "--socket-timeout", "20", "--retries", "3",
-                   // Resolution decides; between equal resolutions prefer the file that plays everywhere.
-                   "--format-sort", "res,fps,ext"]
+                   // Resolution decides; between equal resolutions prefer the one a Mac plays as it is.
+                   "--format-sort", "res,fps,vcodec:h265,acodec:aac,ext"]
         if let ffmpeg { out += ["--ffmpeg-location", ffmpeg.path] }
         return out
     }
@@ -161,7 +180,7 @@ private final class PartMeter: @unchecked Sendable {
 }
 
 /// Runs a helper program, streaming its output. Cancelling the task interrupts it and waits for it to exit.
-private final class ChildProcess: @unchecked Sendable {
+final class ChildProcess: @unchecked Sendable {
     struct Result { let status: Int32; let output: Data; let errors: String }
 
     private let process = Process()
@@ -193,9 +212,15 @@ private final class ChildProcess: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !cancelled else { return continuation.resume(throwing: CancellationError()) }
-        do { try process.run() } catch { return continuation.resume(throwing: DownloadFailure.missingEngine) }
-
+        // Told by the system when it ends. Waiting with waitUntilExit can miss a program that ends quickly, and then never returns.
         let group = DispatchGroup()
+        group.enter()
+        process.terminationHandler = { _ in group.leave() }
+        do { try process.run() } catch {
+            group.leave()
+            return continuation.resume(throwing: DownloadFailure.missingEngine)
+        }
+
         let output = Box(), errors = Box()
         DispatchQueue.global().async(group: group) {
             var pending = Data()
@@ -211,7 +236,6 @@ private final class ChildProcess: @unchecked Sendable {
         }
         DispatchQueue.global().async(group: group) { errors.data = err.fileHandleForReading.readDataToEndOfFile() }
         group.notify(queue: .global()) { [process] in
-            process.waitUntilExit()
             continuation.resume(returning: Result(status: process.terminationStatus, output: output.data,
                                                   errors: String(decoding: errors.data, as: UTF8.self)))
         }

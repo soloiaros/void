@@ -199,6 +199,7 @@ public final class DownloadManager: ObservableObject {
                 $0.width = output.width
                 $0.height = output.height
                 $0.isOriginal = output.isOriginal
+                $0.isConverted = output.isConverted ? true : nil
             }
         case .failure where isClosing: return
         case .failure(let error) where error is CancellationError || (error as? URLError)?.code == .cancelled:
@@ -282,6 +283,7 @@ struct DownloadJob: Sendable {
         let width: Int?
         let height: Int?
         let isOriginal: Bool
+        var isConverted = false
     }
 
     let web: Web
@@ -320,13 +322,18 @@ struct DownloadJob: Sendable {
         var staged = staging.appendingPathComponent("media")
         var mime = ""
         var mediaURL: URL?
+        // A video that will have to be converted is only halfway there once it has been downloaded.
+        let half = { (share: @escaping @Sendable (Double) -> Void) -> @Sendable (Double) -> Void in { share($0 * 0.5) } }
+        var isLonger = false
         switch found.media {
         case .image(let url), .file(let url):
             mediaURL = url
-            mime = try await web.download(url, referer: found.page, to: staged, progress: progress)
+            isLonger = found.type == .video && engine?.playback != nil && Playback.mayNeedConverting(ext: url.pathExtension)
+            mime = try await web.download(url, referer: found.page, to: staged, progress: isLonger ? half(progress) : progress)
         case .stream(let info):
             guard let engine else { throw DownloadFailure.missingEngine }
-            staged = try await engine.download(info, folder: staging, progress: progress)
+            isLonger = engine.playback != nil && Playback.mayNeedConverting(codecs: info.codecs)
+            staged = try await engine.download(info, folder: staging, progress: isLonger ? half(progress) : progress)
             mediaURL = found.page
         case .local(let url):
             try files.copyItem(at: url, to: staged)
@@ -334,7 +341,19 @@ struct DownloadJob: Sendable {
             try data.write(to: staged)
         }
 
-        let details = try inspect(staged, found: found, mime: mime, mediaURL: mediaURL)
+        var details = try inspect(staged, found: found, mime: mime, mediaURL: mediaURL)
+        var isConverted = false
+        if details.type == .video, let playback = engine?.playback {
+            let named = staging.appendingPathComponent("video").appendingPathExtension(details.ext) // macOS goes by the name
+            try files.moveItem(at: staged, to: named)
+            staged = named
+            let isLonger = isLonger
+            if case .converted(let file) = try await playback.madePlayable(staged, in: staging, progress: { if isLonger { progress(0.5 + $0 * 0.5) } }) {
+                staged = file
+                details.ext = "mp4"
+                isConverted = true
+            }
+        }
         let page = payload.page ?? found.page ?? payload.sourceURL
         let site = page.map(FileNaming.siteName) ?? "web"
         let title = [payload.isPhoto ? payload.pageTitle : nil, found.title, payload.pageTitle, payload.altText,
@@ -346,7 +365,7 @@ struct DownloadJob: Sendable {
         let file = try place(staged, base: base, ext: details.ext)
         let size = (try? files.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
         return Output(file: file, site: site, title: title, mediaURL: mediaURL, type: details.type, size: size,
-                      width: details.width ?? found.width, height: details.height ?? found.height, isOriginal: found.isOriginal)
+                      width: details.width ?? found.width, height: details.height ?? found.height, isOriginal: found.isOriginal, isConverted: isConverted)
     }
 
     private static let placing = NSLock()

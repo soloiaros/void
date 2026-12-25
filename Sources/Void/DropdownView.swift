@@ -64,7 +64,7 @@ struct DropdownView: View {
             Divider().padding(.vertical, 10)
             VStack(alignment: .leading, spacing: 9) {
                 option("Pause Void", $settings.isPaused)
-                option("Sound on drop", $settings.playsSound)
+                option("Sounds", $settings.playsSound)
                 option("Notifications", $settings.notifies)
                 option("Launch at login", Binding(get: { launchesAtLogin }, set: { launchesAtLogin = actions.setLaunchAtLogin($0) }))
             }
@@ -188,6 +188,10 @@ private struct RecordRow: View {
                           record.width.map { "\($0) × \(record.height ?? 0)" }].compactMap { $0 }.joined(separator: " · "))
                     if !record.isOriginal {
                         Text("Not original").padding(.horizontal, 5).background(.orange.opacity(0.22), in: Capsule())
+                    }
+                    if record.isConverted == true {
+                        Text("Converted").padding(.horizontal, 5).background(.primary.opacity(0.1), in: Capsule())
+                            .help("The site's own file doesn't play on this Mac, so Void saved a copy that does, at the same size.")
                     }
                 }
             }

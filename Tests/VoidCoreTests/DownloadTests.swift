@@ -12,9 +12,13 @@ final class TestSite: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "test-site")
     private var replies: [String: Reply] = [:]
+    private var later: [String: Reply] = [:]
     private var current = 0
     private(set) var mostAtOnce = 0
     private(set) var hits: [String: Int] = [:]
+    func visits(_ path: String) -> Int { queue.sync { hits[path] ?? 0 } }
+    /// What a path answers from its second visit on.
+    func afterFirstVisit(_ path: String, _ reply: Reply) { queue.sync { later[path] = reply } }
     var base: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")! }
 
     init() async throws {
@@ -41,6 +45,7 @@ final class TestSite: @unchecked Sendable {
             let line = String(decoding: data ?? Data(), as: UTF8.self).split(separator: "\r\n").first ?? ""
             let path = line.split(separator: " ").dropFirst().first.map { String($0.split(separator: "?")[0]) } ?? "/"
             let reply = replies[path] ?? Reply(status: 404)
+            if let next = later.removeValue(forKey: path) { replies[path] = next }
             hits[path, default: 0] += 1
             let counts = reply.delay > 0
             if counts { current += 1; mostAtOnce = max(mostAtOnce, current) }
@@ -264,11 +269,10 @@ func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1
         site["/p.png"] = .init(type: "image/png", body: whole.prefix(whole.count / 2), truncated: true)
         let job = DownloadJob(web: Web(), engine: nil, payload: DropPayload(images: [OfferedImage(url: site.base.appending(path: "p.png"))]),
                               destination: folder, date: Date(), retryDelays: [.milliseconds(300), .milliseconds(300), .milliseconds(300)])
-        async let result = job.run { _ in }
-        try await Task.sleep(for: .milliseconds(250))
-        site["/p.png"] = .init(type: "image/png", body: whole)
-        let output = try await result.get()
+        site.afterFirstVisit("/p.png", .init(type: "image/png", body: whole))
+        let output = try await job.run { _ in }.get()
         #expect(output.width == 300 && files.count == 1)
+        #expect(site.visits("/p.png") == 3) // cut short, then measured and saved on the second try
     }
 
     @Test func threeAtOnceThenInOrder() async throws {
