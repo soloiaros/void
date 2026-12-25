@@ -189,6 +189,10 @@ private struct RecordRow: View {
                     if !record.isOriginal {
                         Text("Not original").padding(.horizontal, 5).background(.orange.opacity(0.22), in: Capsule())
                     }
+                    if record.isConverted == true {
+                        Text("Converted").padding(.horizontal, 5).background(.primary.opacity(0.1), in: Capsule())
+                            .help("The site's own file doesn't play on this Mac, so Void saved a copy that does, at the same size.")
+                    }
                 }
             }
         case .failed: Text(record.failureReason ?? "Failed").foregroundStyle(.orange).help(record.failureReason ?? "")

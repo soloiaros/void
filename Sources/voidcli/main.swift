@@ -19,7 +19,7 @@ Task { @MainActor in
     while manager.activeCount > 0 { try? await Task.sleep(for: .milliseconds(100)) }
     for record in manager.records.reversed() {
         let size = record.width.map { "\($0)x\(record.height ?? 0)" } ?? "-"
-        print([record.status.rawValue, record.mediaType?.rawValue ?? "-", size, record.isOriginal ? "original" : "NOT original",
+        print([record.status.rawValue, record.mediaType?.rawValue ?? "-", size, (record.isOriginal ? "original" : "NOT original") + (record.isConverted == true ? ", converted" : ""),
                record.failureReason ?? record.displayName].joined(separator: "  |  "))
     }
     try? FileManager.default.removeItem(at: support)
