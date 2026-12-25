@@ -20,6 +20,8 @@ final class VoidController {
     private var tracked: UUID?
     private var isPlacing = false
     private var isInviting = false
+    private var isLetGoInReach = false
+    private var picked = -1 // the pasteboard's change count when something was last taken from it
     private let gulpSound = NSSound(named: "Bottle")
     private var showing = 0 // changes on every new state, so a late timer can tell it is out of date
 
@@ -43,27 +45,50 @@ final class VoidController {
         self.screen = screen
         sourceApp = app
         isInviting = true
+        isLetGoInReach = false
+        VoidLog.drag("began in \(app?.bundleIdentifier ?? "?")")
         show(.inviting)
     }
 
     func dragEnded() {
         guard isInviting else { return }
-        // Released within the void's pull: a drop is on its way, and `dropSessionEnded` follows it however slow the browser is.
-        after(canvas.isPointerInReach ? 5 : 0.3) { [weak self] in self?.dropSessionEnded() }
+        VoidLog.drag("let go, in reach: \(canvas.isPointerInReach)")
+        isLetGoInReach = canvas.isPointerInReach
+        after(0.3) { [weak self] in self?.dropSessionEnded() }
     }
 
     /// The drag is over for good. If it ended in a drop, `accept` has already moved things on.
     func dropSessionEnded() {
         guard isInviting else { return }
+        // With the button up over the void it was a drop, whether or not the browser said so. One that is cancelled still has it down.
+        if isLetGoInReach || (canvas.isPointerInReach && NSEvent.pressedMouseButtons & 1 == 0) { return pickUp() }
         isInviting = false
         settleDown()
     }
 
+    /// Some drops never arrive: the browser gives up when an answer takes too long. What was dragged is still on the pasteboard, though.
+    private func pickUp() {
+        let pasteboard = NSPasteboard(name: .drag)
+        VoidLog.drag("no drop arrived, reading the pasteboard")
+        accept(pasteboard)
+    }
+
     func accept(_ info: NSDraggingInfo) -> Bool {
-        var payload = DropReader.read(info.draggingPasteboard, firstAddress: firstAddress())
-        let promises = info.draggingPasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
-        guard !payload.isEmpty || !promises.isEmpty else { return false }
+        VoidLog.drag("drop arrived")
+        guard info.draggingPasteboard.changeCount != picked else { return true } // late, and already on its way
+        return accept(info.draggingPasteboard)
+    }
+
+    @discardableResult private func accept(_ pasteboard: NSPasteboard) -> Bool {
+        var payload = DropReader.read(pasteboard, firstAddress: firstAddress())
+        let promises = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
         isInviting = false
+        picked = pasteboard.changeCount
+        guard !payload.isEmpty || !promises.isEmpty else {
+            show(.failed("Nothing to save in that drop"))
+            hide(after: 3)
+            return false
+        }
         gulp()
 
         // Only photos can be missing the page they came from; a link or tab already is the page.

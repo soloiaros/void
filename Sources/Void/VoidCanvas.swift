@@ -122,11 +122,16 @@ final class VoidCanvas: NSView {
             letGo(sender)
             return []
         }
-        if dragged == nil { dragged = look(at: sender) }
+        if dragged == nil {
+            dragged = look(at: sender)
+            VoidLog.drag("came in reach, allows \(sender.draggingSourceOperationMask.rawValue)")
+        }
         if let dragged, model.mode == .inviting {
             if hole.scene.grip(on: item(dragged)) > 0 { hold(dragged, sender) } else { letGo(sender) }
         }
-        return .copy
+        // Answering with something the browser doesn't allow would refuse the drop.
+        let allowed = sender.draggingSourceOperationMask
+        return [.copy, .link, .generic].first { allowed.contains($0) } ?? .copy
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) { letGo(sender) }
@@ -184,8 +189,8 @@ final class VoidCanvas: NSView {
                 if let contents = component.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID { image = (contents as! CGImage) }
             }
         }
-        let payload = DropReader.read(info.draggingPasteboard)
-        if image == nil, payload.isPhoto || payload.isEmpty {
+        VoidLog.drag("picture: \(image.map { "\($0.width) x \($0.height)" } ?? "none") in \(frame.width) x \(frame.height)")
+        if image == nil, info.draggingPasteboard.availableType(from: [.tiff, .png]) != nil {
             image = NSImage(pasteboard: info.draggingPasteboard)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
         guard let image else { return Dragged(image: Self.linkCard, size: CGSize(width: 132, height: 34), offset: SIMD2(0, 0)) }

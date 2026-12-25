@@ -21,7 +21,7 @@ final class DragMonitor {
     private var lastCheck = 0.0
     private var isDragging = false
     private var watchdog: Timer?
-    private lazy var browsers = Self.installedBrowsers()
+    private var browsers = installedBrowsers() // looked up ahead of time, as it takes long enough to notice
 
     func start() {
         countBefore = pasteboard.changeCount
