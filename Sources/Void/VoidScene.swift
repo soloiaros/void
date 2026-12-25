@@ -205,7 +205,7 @@ struct VoidScene {
         let grip = grip(on: held), slack = 1 - grip, gap = held.gap(to: offset), inside = holeRadius * 0.7
         // How much pull it takes to bring the nearest edge just inside the hole.
         let enough = gap > inside ? pow(pow(gap, Self.slip) - pow(inside, Self.slip), 1 / Self.slip) : 0
-        let target = (enough * (1 - slack * slack * slack) + (held.reach(from: offset) - enough) * 0.62 * grip * grip) * tweaks["pull"]
+        let target = (enough * (1 - slack * slack * slack) + max(held.reach(from: offset) - enough, 0) * 0.6 * grip * grip) * tweaks["pull"]
         for _ in 0..<4 {
             pullSpeed += ((target - pull) * 190 - pullSpeed * 17) * dt / 4
             pull = max(pull + pullSpeed * dt / 4, 0)

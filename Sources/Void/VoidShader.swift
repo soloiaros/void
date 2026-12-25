@@ -98,7 +98,7 @@ static float4 dragged(texture2d<float> picture, float2 d, float r, constant Unif
     float gone = 1.0 - length(d) / max(length(at * u.item.zw + u.item.xy), 0.02);
     float off = (r - u.rim) / 0.42;
     color.rgb += color.a * float3(t.ringColor) * 0.55 * exp(-off * off) * saturate(gone * 2.0);
-    return min(color, color.a) * smoothstep(u.rim * 0.5 - 0.25, u.rim * 1.02, r) * u.itemShown;
+    return min(color, color.a) * smoothstep(0.12 * u.rim, 0.7 * u.rim, r) * u.itemShown;
 }
 
 // ---- The gas ----
