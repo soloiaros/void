@@ -75,6 +75,17 @@ import Testing
         #expect(try FileManager.default.contentsOfDirectory(atPath: saved.path).count == 1)
     }
 
+    @Test("A helper program that ends at once is never waited for forever", .timeLimit(.minutes(2)))
+    func quickHelpersAreNoticed() async throws {
+        for _ in 0..<25 {
+            try await withThrowingTaskGroup(of: Int32.self) { group in
+                for _ in 0..<8 { group.addTask { try await ChildProcess(URL(fileURLWithPath: "/usr/bin/true"), [], environment: [:]).run().status } }
+                for try await status in group { #expect(status == 0) }
+            }
+        }
+        await #expect(throws: DownloadFailure.self) { try await ChildProcess(URL(fileURLWithPath: "/nowhere/at/all"), [], environment: [:]).run() }
+    }
+
     @Test func readsWhatIsInAFile() {
         let reel = Playback.Contents("""
           Duration: 00:01:53.58, start: 0.000000, bitrate: 1572 kb/s

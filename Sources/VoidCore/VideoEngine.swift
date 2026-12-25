@@ -197,9 +197,15 @@ final class ChildProcess: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !cancelled else { return continuation.resume(throwing: CancellationError()) }
-        do { try process.run() } catch { return continuation.resume(throwing: DownloadFailure.missingEngine) }
-
+        // Told by the system when it ends. Waiting with waitUntilExit can miss a program that ends quickly, and then never returns.
         let group = DispatchGroup()
+        group.enter()
+        process.terminationHandler = { _ in group.leave() }
+        do { try process.run() } catch {
+            group.leave()
+            return continuation.resume(throwing: DownloadFailure.missingEngine)
+        }
+
         let output = Box(), errors = Box()
         DispatchQueue.global().async(group: group) {
             var pending = Data()
@@ -215,7 +221,6 @@ final class ChildProcess: @unchecked Sendable {
         }
         DispatchQueue.global().async(group: group) { errors.data = err.fileHandleForReading.readDataToEndOfFile() }
         group.notify(queue: .global()) { [process] in
-            process.waitUntilExit()
             continuation.resume(returning: Result(status: process.terminationStatus, output: output.data,
                                                   errors: String(decoding: errors.data, as: UTF8.self)))
         }
