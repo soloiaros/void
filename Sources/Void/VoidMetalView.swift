@@ -1,5 +1,6 @@
 import AppKit
 import MetalKit
+import VoidCore
 
 /// Shows the void over the live screen and keeps its scene moving.
 final class VoidMetalView: MTKView, MTKViewDelegate {
@@ -70,7 +71,7 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
     }
 
     /// What the pointer carries, once macOS has shown it.
-    var carried: CGImage? { behind?.carried }
+    var carried: DraggedPicture? { behind?.carried }
 
     /// Draws what is being dragged from now on. Where it is comes from `scene.held`.
     func hold(_ image: CGImage) { renderer?.item = renderer?.texture(from: image) }

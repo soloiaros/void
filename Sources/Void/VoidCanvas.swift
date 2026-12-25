@@ -14,6 +14,8 @@ final class VoidCanvas: NSView {
 
     /// Room around the void for the whole of what is being pulled in.
     static let margin: CGFloat = 120
+    /// The longest side of something the void has hold of, or it would not fit in this view. Larger things shrink to it on the way.
+    private static let longest: CGFloat = 170
 
     weak var controller: VoidController?
     private let model: VoidModel
@@ -22,6 +24,7 @@ final class VoidCanvas: NSView {
     private var dragged: Dragged?   // known once the drag has come over this view
     private var original: [NSDraggingImageComponent] = []
     private var isNear = false      // the drag has come in reach and not left again
+    private var heldSince = 0.0
     private var isHolding = false   // the void draws it, and the system's own picture of it is hidden
     var isMoving: Bool { grab != nil }
 
@@ -174,7 +177,10 @@ final class VoidCanvas: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { controller?.accept(sender) ?? false }
 
     private func item(_ thing: Dragged) -> VoidScene.Item {
-        VoidScene.Item(middle: pointer + thing.offset, half: SIMD2(Float(thing.size.width), Float(thing.size.height)) / 2)
+        // From its own size to one that fits, in a quarter of a second, so nothing changes size all of a sudden.
+        let fits = min(Self.longest / max(thing.size.width, thing.size.height, 1), 1)
+        let way = isHolding ? min((CACurrentMediaTime() - heldSince) / 0.25, 1) : 0, scale = Float(1 + (fits - 1) * way * way * (3 - 2 * way))
+        return VoidScene.Item(middle: pointer + thing.offset * scale, half: SIMD2(Float(thing.size.width), Float(thing.size.height)) / 2 * scale)
     }
 
     /// Takes over drawing what is dragged, so it can be pulled out of shape. The system's own picture lies on top of everything
@@ -182,6 +188,7 @@ final class VoidCanvas: NSView {
     private func hold(_ thing: Dragged, _ info: NSDraggingInfo) {
         guard !isHolding else { return }
         isHolding = true
+        heldSince = CACurrentMediaTime()
         hole.hold(thing.image)
         hole.scene.held = item(thing)
         firstItem(info) { item in
@@ -209,7 +216,7 @@ final class VoidCanvas: NSView {
 
     /// Finds the picture under the pointer. Links often have none worth showing, so they get a card.
     private func look(at info: NSDraggingInfo) -> Dragged {
-        var image: CGImage?
+        var image: CGImage?, carried: DraggedPicture?
         var frame = NSRect.null
         firstItem(info) { item in
             frame = item.draggingFrame
@@ -223,7 +230,8 @@ final class VoidCanvas: NSView {
         let isLine = !frame.isNull && frame.height < 28
         if image == nil, !isLine {
             source = "the screen"
-            image = hole.carried
+            carried = hole.carried
+            image = carried?.image
             if image == nil, info.draggingPasteboard.availableType(from: [.tiff, .png]) != nil {
                 source = "the browser" // which can take a tenth of a second
                 image = NSImage(pasteboard: info.draggingPasteboard)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
@@ -234,8 +242,10 @@ final class VoidCanvas: NSView {
         guard let image else { return Dragged(image: Self.linkCard, size: CGSize(width: 132, height: 34), offset: SIMD2(0, 0), isStandIn: !isLine) }
         // The browser's own drag picture can be padded or missing; keep the picture's shape.
         let ratio = CGFloat(image.width) / CGFloat(max(image.height, 1))
-        let longest = min(max(frame.isNull ? 120 : max(frame.width, frame.height), 40), 170)
-        let size = ratio > 1 ? CGSize(width: longest, height: longest / ratio) : CGSize(width: longest * ratio, height: longest)
+        let longest = max(frame.isNull ? 120 : max(frame.width, frame.height), 16)
+        let size = carried?.size(near: frame.isNull ? .zero : frame.size)
+            ?? (ratio > 1 ? CGSize(width: longest, height: longest / ratio) : CGSize(width: longest * ratio, height: longest))
+        VoidLog.drag("drawn at \(Int(size.width)) x \(Int(size.height))")
         let mouse = convert(info.draggingLocation, from: nil)
         let offset = frame.contains(mouse) ? SIMD2(Float(frame.midX - mouse.x), Float(mouse.y - frame.midY)) : SIMD2(0, 0)
         return Dragged(image: image, size: size, offset: offset)
@@ -245,7 +255,7 @@ final class VoidCanvas: NSView {
     func swallow() {
         if let dragged {
             let last = hole.scene.held ?? item(dragged)
-            hole.swallow(isHolding ? nil : dragged.image, from: last.middle, size: dragged.size)
+            hole.swallow(isHolding ? nil : dragged.image, from: last.middle, size: CGSize(width: Double(last.half.x) * 2, height: Double(last.half.y) * 2))
         } else {
             hole.swallow(Self.linkCard, from: SIMD2(0, -Float(bounds.height) / 2 + 20), size: CGSize(width: 132, height: 34))
         }
