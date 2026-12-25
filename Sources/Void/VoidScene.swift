@@ -2,8 +2,8 @@ import CoreGraphics
 import simd
 import VoidCore
 
-/// How the void moves. It has mass: it opens with a little spring, swells as something comes near, leans towards it,
-/// and pulls whatever is let go into a spiral. Knows nothing about windows or graphics, so it can also be played back offline.
+/// How the void moves. It has mass: it opens with a little spring, gets excited as something comes near, leans towards it,
+/// pulls it out of shape, and swallows it once it is let go. Knows nothing about windows or graphics, so it can also be played back offline.
 struct VoidScene {
     enum Stage: Equatable {
         case hidden, resting, inviting, working
@@ -14,16 +14,18 @@ struct VoidScene {
         var item = SIMD4<Float>(repeating: 0)
         var view = SIMD2<Float>(1, 1)
         var hole = SIMD2<Float>(0, 0)
-        var itemWay = SIMD2<Float>(1, 0)
+        var mouth = SIMD2<Float>(0, 0)
         var shadow: Float = 0
         var time: Float = 0
         var lens: Float = 0
         var hasScreen: Float = 0
         var gas: Float = 1
         var flash: Float = 0
+        var heat: Float = 0
         var progress: Float = -2
         var itemShown: Float = 0
-        var itemBend: Float = 0
+        var itemPull: Float = 0
+        var itemTwist: Float = 0
     }
 
     /// The Einstein ring is 2.7 shadow radii out, and it is what reads as the void's size.
@@ -32,12 +34,16 @@ struct VoidScene {
     static func extent(_ tweaks: TweakValues) -> Float { max(tweaks["bendRadius"] * tweaks["bendReach"], 4.13) }
     /// Room for the whole lens at its largest, leaning included.
     static func viewSide(diameter: CGFloat, _ tweaks: TweakValues) -> CGFloat {
-        let room = extent(tweaks) * (openSize + tweaks["swell"]) + max(tweaks["lean"], tweaks["wander"]) + 0.565
+        let excite = tweaks["excite"]
+        let room = extent(tweaks) * (openSize + tweaks["swell"]) * (1 + beating * excite)
+            + max(tweaks["lean"] + trembling * excite * excite, tweaks["wander"]) + 0.565
         return (CGFloat(shadowRadius(diameter: diameter) * room) * 2).rounded()
     }
     /// How large it is with nothing near, next to its size at rest.
     private static let openSize: Float = 0.94
     private static let fallLength: Float = 1.05
+    /// How much an excited void beats, and how far it trembles.
+    private static let beating: Float = 0.035, trembling: Float = 0.028
     /// Seconds from letting go until the void has settled again.
     var fallTime: Float { Self.fallLength / tweaks["swallowSpeed"] }
 
@@ -48,7 +54,20 @@ struct VoidScene {
     var hasScreen = false
     /// Where the dragged item is, in points from the middle of the view with y down.
     var pointer: SIMD2<Float>?
+    /// What is being dragged, once the void has hold of it and draws it. Set it from `grip`.
+    var held: Item?
     var isCalm = false
+
+    /// The middle of something flat, in points from the middle of the view with y down, and half its size.
+    struct Item {
+        var middle: SIMD2<Float>
+        var half: SIMD2<Float>
+
+        /// How far its nearest edge is from `point`; nothing when the point is on it.
+        func gap(to point: SIMD2<Float>) -> Float { simd_length(simd_max(simd_abs(middle - point) - half, SIMD2(repeating: 0))) }
+        /// How far its furthest corner is from `point`.
+        func reach(from point: SIMD2<Float>) -> Float { simd_length(simd_abs(middle - point) + half) }
+    }
 
     private(set) var shadow: Float = 0
     private(set) var offset = SIMD2<Float>(0, 0)
@@ -59,14 +78,26 @@ struct VoidScene {
     private var gas: Float = 1
     private var ring: Float = -2
     private var closeness: Float = 0
+    private var beat: Float = 0
+    private var mouth = SIMD2<Float>(0, 0)
+    private var pull: Float = 0       // in points; see `itemPull` in the shader
+    private var pullSpeed: Float = 0
+    private var twist: Float = 0
     private var fall: Fall?
 
     private struct Fall {
-        var start: SIMD2<Float>
-        var half: SIMD2<Float>
+        var item: Item
+        var pull: Float               // what the void had already pulled in when it was let go
+        var twist: Float
         var elapsed: Float = 0
         static let length = VoidScene.fallLength
-        static let gone: Float = 0.80 // when the picture passes the horizon
+        static let gone: Float = 0.80 // when the last of it passes the horizon
+    }
+
+    /// How hard the void pulls at something there: 0 out of its reach, 1 once it touches the hole.
+    func grip(on item: Item) -> Float {
+        let far = Self.extent(tweaks), close: Float = 0.6
+        return simd_clamp((far - item.gap(to: offset) / baseShadow) / (far - close), 0, 1)
     }
 
     /// The small progress ring doesn't bend anything, so there is no need to keep watching the screen.
@@ -74,7 +105,8 @@ struct VoidScene {
 
     /// Something was let go at `point` (points from the middle, y down). `half` is half its size in points.
     mutating func swallow(from point: SIMD2<Float>, half: SIMD2<Float>) {
-        fall = Fall(start: point, half: half)
+        fall = Fall(item: Item(middle: point, half: half), pull: held == nil ? 0 : pull, twist: held == nil ? 0 : twist)
+        held = nil
         progress = nil
     }
 
@@ -95,7 +127,9 @@ struct VoidScene {
         }
         if fall != nil { near = 1 }
         closeness += (near - closeness) * min(dt * 8, 1)
-        clock += dt * tweaks["speed"] * (isCalm ? 0.3 : 1) * (1 + 1.5 * closeness)
+        let excitement = isCalm ? 0 : tweaks["excite"] * closeness
+        clock += dt * tweaks["speed"] * (isCalm ? 0.3 : 1) * (1 + 2.5 * excitement)
+        beat += dt * 2 * .pi * (1 + 2.4 * excitement) // its pulse quickens
 
         var target: Float
         switch stage {
@@ -110,6 +144,8 @@ struct VoidScene {
             let after = max(current.elapsed - Fall.gone * 0.8, 0)
             target = baseShadow * (Self.openSize + tweaks["swell"] + 0.22 * max(sin(after * 9), 0))
             fall = current.elapsed < Fall.length ? current : nil
+        } else if stage == .inviting {
+            target *= 1 + Self.beating * excitement * sin(beat)
         }
         // Opening springs; collapsing is heavier and never bounces back.
         let growing = target > shadow
@@ -133,7 +169,35 @@ struct VoidScene {
             goal += simd_normalize(pointer) * min(simd_length(pointer) * 0.35, baseShadow * tweaks["lean"]) * closeness
         }
         drift += (goal - drift) * min(dt * 5, 1)
-        offset = drift
+        // It trembles, a little, when there is nearly something to eat.
+        let shake = Self.trembling * baseShadow * excitement * excitement * (fall == nil ? 1 : 0)
+        offset = drift + SIMD2(sin(beat * 5.3) + sin(beat * 8.1 + 2), cos(beat * 6.7) + sin(beat * 9.7)) * shake * 0.5
+
+        var way = SIMD2<Float>(0, 0)
+        if let middle = fall?.item.middle ?? (stage == .inviting ? pointer : nil), simd_length(middle - offset) > 1 {
+            way = simd_normalize(middle - offset) * tweaks["mouth"] * closeness * closeness
+            if let fall { way *= 1 - simd_clamp(fall.elapsed / Fall.gone, 0, 1) }
+        }
+        mouth += (way - mouth) * min(dt * 9, 1)
+        tug(dt)
+    }
+
+    /// Pulls at what is being dragged. The pull is on a spring, so a quick move stretches it and it snaps back.
+    private mutating func tug(_ dt: Float) {
+        guard let held else {
+            pull = 0
+            pullSpeed = 0
+            twist = 0
+            return
+        }
+        // First the nearest edge is drawn out into a tongue that finds the hole, then more and more of the rest runs after it.
+        let grip = grip(on: held), slack = 1 - grip, gap = held.gap(to: offset)
+        let target = (gap * 1.15 * (1 - slack * slack * slack) + (held.reach(from: offset) - gap) * 0.62 * grip * grip) * tweaks["pull"]
+        for _ in 0..<4 {
+            pullSpeed += ((target - pull) * 190 - pullSpeed * 17) * dt / 4
+            pull = max(pull + pullSpeed * dt / 4, 0)
+        }
+        twist += (1.5 * grip * grip * tweaks["twist"] - twist) * min(dt * 8, 1)
     }
 
     /// `view` is the size in pixels, `scale` pixels per point, `screen` where the view sits on the display as fractions.
@@ -144,32 +208,39 @@ struct VoidScene {
         out.hole = view / 2 + offset * scale
         out.shadow = shadow * scale
         out.time = clock
-        out.lens = lens
+        let excitement = isCalm ? 0 : tweaks["excite"] * closeness
+        out.lens = lens * (1 + 0.3 * excitement)
+        out.heat = excitement * (0.65 + 0.35 * sin(beat))
+        out.mouth = mouth
         out.hasScreen = hasScreen && lens > 0.002 ? 1 : 0
         out.gas = gas
         out.progress = ring
-        guard let fall, shadow > 1 else { return out }
+        guard shadow > 1 else { return out }
+        if let held {
+            out.item = place(held)
+            out.itemPull = pull / shadow
+            out.itemTwist = twist
+            out.itemShown = 1
+        }
+        guard let fall else { return out }
 
-        // The picture spirals in along a quarter turn, faster and faster, drawn out towards the hole as tides would.
-        let t = min(fall.elapsed / Fall.gone, 1), sunk = t * t * (1.6 - 0.6 * t)
-        let start = (fall.start - offset) / shadow
-        let turn = 1.9 * sunk * sunk, c = cos(turn), s = sin(turn)
-        let at = SIMD2(start.x * c - start.y * s, start.x * s + start.y * c) * (1 - sunk)
-        let size = fall.half / shadow * (1 - 0.86 * sunk)
-        let draw = 1 + 1.5 * sunk * (1 - sunk * 0.4)
-        // The picture starts upright and turns to point at the hole as the pull takes over.
-        let upright = SIMD2<Float>(1, 0)
-        let inward = simd_length(at) > 0.001 ? simd_normalize(at) * (at.x < 0 ? -1 : 1) : upright
-        let lean = min(sunk * 2.2, 1)
-        out.itemWay = simd_normalize(upright * (1 - lean) + inward * lean)
-        out.item = SIMD4(at.x, at.y, size.x * draw, size.y / draw.squareRoot())
-        let hold = min(fall.elapsed / 0.24, 1)
-        // The closer it gets, the less room the light has to bend, so the ring it makes closes in on the hole.
-        let closing = simd_clamp((t - 0.42) / 0.58, 0, 1)
-        out.itemBend = hold * hold * (3 - 2 * hold) * (1 - 0.84 * closing * closing * (1.5 - 0.5 * closing))
+        // Let go, all of it follows: the edge of what has been pulled in sweeps out to the furthest corner, faster and faster.
+        let t = min(fall.elapsed / Fall.gone, 1), sunk = pow(t, 2.2)
+        var item = fall.item
+        let whole = item.reach(from: offset) * 1.02
+        item.middle += (offset - item.middle) * 0.3 * sunk
+        out.item = place(item)
+        out.itemPull = (fall.pull + (whole - fall.pull) * sunk) / shadow
+        out.itemTwist = fall.twist + 3.4 * sunk * tweaks["twist"]
         out.itemShown = 1 - max((t - 0.93) / 0.07, 0)
         let pulse = (fall.elapsed - Fall.gone * 0.86) / (Fall.length - Fall.gone * 0.86)
         out.flash = pulse > 0 ? sin(min(pulse, 1) * .pi) : 0
         return out
+    }
+
+    /// The same item, in shadow radii from the hole.
+    private func place(_ item: Item) -> SIMD4<Float> {
+        let middle = (item.middle - offset) / shadow, half = item.half / shadow
+        return SIMD4(middle.x, middle.y, half.x, half.y)
     }
 }

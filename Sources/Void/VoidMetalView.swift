@@ -61,9 +61,12 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
         }
     }
 
+    /// Draws what is being dragged from now on. Where it is comes from `scene.held`.
+    func hold(_ image: CGImage) { renderer?.item = renderer?.texture(from: image) }
+
     /// Pulls a picture in from `point`, in points from the middle with y down.
     func swallow(_ image: CGImage?, from point: SIMD2<Float>, size: CGSize) {
-        renderer?.item = image.flatMap { renderer?.texture(from: $0) }
+        if let image { hold(image) }
         scene.swallow(from: point, half: SIMD2(Float(size.width), Float(size.height)) / 2)
     }
 

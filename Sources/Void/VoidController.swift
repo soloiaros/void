@@ -64,7 +64,7 @@ final class VoidController {
         let promises = info.draggingPasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
         guard !payload.isEmpty || !promises.isEmpty else { return false }
         isInviting = false
-        gulp(canvas.dragged(info, isPhoto: payload.isPhoto || payload.isEmpty))
+        gulp()
 
         // Only photos can be missing the page they came from; a link or tab already is the page.
         let isPhoto = payload.isPhoto || payload.isEmpty
@@ -87,15 +87,15 @@ final class VoidController {
     /// Links that arrive another way, such as the Services menu.
     func swallow(_ link: URL) {
         screen = NSScreen.main
-        gulp(nil)
+        gulp()
         begin(DropPayload(link: link))
     }
 
-    private func gulp(_ thing: VoidCanvas.Dragged?) {
+    private func gulp() {
         // Waking the audio hardware can take half a second, so it must not hold up the drop.
         if settings.playsSound, let gulpSound { DispatchQueue.global(qos: .userInitiated).async { gulpSound.play() } }
         show(.swallowing)
-        canvas.swallow(thing)
+        canvas.swallow()
     }
 
     private func begin(_ payload: DropPayload) {
@@ -266,7 +266,7 @@ final class VoidController {
     }
 
     private var frame: NSRect {
-        let room = room(on: current), side = VoidScene.viewSide(diameter: diameter, tweaks.values)
+        let room = room(on: current), side = VoidScene.viewSide(diameter: diameter, tweaks.values) + VoidCanvas.margin * 2
         var middle = NSPoint(x: room.minX + room.width * settings.anchor.x, y: room.minY + room.height * settings.anchor.y)
         let clear = diameter * 0.75
         if isPlacing, let dropdown, dropdown.insetBy(dx: -clear, dy: -clear).contains(middle) {

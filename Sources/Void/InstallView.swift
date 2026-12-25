@@ -110,9 +110,11 @@ final class InstallStage: VoidStage {
         if !isInside {
             scene.stage = grab == nil ? .resting : .inviting
             scene.pointer = grab == nil ? nil : place
+            let item = VoidScene.Item(middle: place, half: SIMD2(repeating: Float(InstallArt.iconSide / 2)))
+            scene.held = grab != nil && scene.grip(on: item) > 0 ? item : nil
         }
         scene.step(step)
-        return isInside ? nil : place
+        return isInside || scene.held != nil ? nil : place
     }
 
     // MARK: Dragging

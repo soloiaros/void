@@ -4,16 +4,23 @@ import VoidCore
 
 /// The void's surface: takes drops, moves when placing, cancels on click while working.
 final class VoidCanvas: NSView {
-    /// What was being dragged when it was let go: its picture, and where it was in this view.
+    /// What is being dragged: its picture, how large that is, and where its middle is from the pointer, in points with y down.
     struct Dragged {
-        let image: CGImage?
-        let frame: NSRect
+        var image: CGImage
+        var size: CGSize
+        var offset: SIMD2<Float>
     }
+
+    /// Room around the void for the whole of what is being pulled in.
+    static let margin: CGFloat = 120
 
     weak var controller: VoidController?
     private let model: VoidModel
     private let hole = VoidMetalView(size: 400)
     private var grab: NSPoint?
+    private var dragged: Dragged?   // known once the drag has come over this view
+    private var original: [NSDraggingImageComponent] = []
+    private var isHolding = false   // the void draws it, and the system's own picture of it is hidden
     var isMoving: Bool { grab != nil }
 
     init(model: VoidModel) {
@@ -91,6 +98,9 @@ final class VoidCanvas: NSView {
         hole.scene.pointer = pointer
         let isOver: Bool
         switch model.mode {
+        case .inviting:
+            if isHolding, let dragged { hole.scene.held = item(dragged) }
+            isOver = isPointerInReach // further out, a drop belongs to whatever is underneath
         case .working: isOver = length(pointer - hole.scene.offset) < hole.scene.tweaks["progressSize"] * 1.4
         case .placing: isOver = grab != nil || length(pointer) < hole.scene.baseShadow * hole.scene.tweaks["bendRadius"] * 1.07
         default: return
@@ -101,49 +111,106 @@ final class VoidCanvas: NSView {
 
     // MARK: Drops
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { isPointerInReach ? .copy : [] }
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { isPointerInReach ? .copy : [] }
-    override func draggingEnded(_ sender: NSDraggingInfo) { controller?.dropSessionEnded() }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        dragged = nil
+        return draggingUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard isPointerInReach else {
+            letGo(sender)
+            return []
+        }
+        if dragged == nil { dragged = look(at: sender) }
+        if let dragged, model.mode == .inviting {
+            if hole.scene.grip(on: item(dragged)) > 0 { hold(dragged, sender) } else { letGo(sender) }
+        }
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { letGo(sender) }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        letGo(nil)
+        dragged = nil
+        controller?.dropSessionEnded()
+    }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { controller?.accept(sender) ?? false }
 
-    /// The picture under the pointer, so it can be seen falling in.
-    func dragged(_ info: NSDraggingInfo, isPhoto: Bool) -> Dragged {
+    private func item(_ thing: Dragged) -> VoidScene.Item {
+        VoidScene.Item(middle: pointer + thing.offset, half: SIMD2(Float(thing.size.width), Float(thing.size.height)) / 2)
+    }
+
+    /// Takes over drawing what is dragged, so it can be pulled out of shape. The system's own picture lies on top of everything
+    /// and never bends, so it is swapped for an empty one meanwhile.
+    private func hold(_ thing: Dragged, _ info: NSDraggingInfo) {
+        guard !isHolding else { return }
+        isHolding = true
+        hole.hold(thing.image)
+        hole.scene.held = item(thing)
+        firstItem(info) { item in
+            self.original = item.imageComponents ?? []
+            item.setDraggingFrame(item.draggingFrame, contents: NSImage(size: NSSize(width: 1, height: 1), flipped: false) { _ in true })
+        }
+    }
+
+    /// Hands the drawing back to the system when the drag moves away again.
+    private func letGo(_ info: NSDraggingInfo?) {
+        guard isHolding else { return }
+        isHolding = false
+        hole.scene.held = nil
+        let original = original
+        if let info, !original.isEmpty { firstItem(info) { $0.imageComponentsProvider = { original } } }
+        self.original = []
+    }
+
+    private func firstItem(_ info: NSDraggingInfo, _ body: @escaping (NSDraggingItem) -> Void) {
+        info.enumerateDraggingItems(options: [], for: self, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, stop in
+            body(item)
+            stop.pointee = true
+        }
+    }
+
+    /// Finds the picture under the pointer. Links often have none worth showing, so they get a card.
+    private func look(at info: NSDraggingInfo) -> Dragged {
         var image: CGImage?
         var frame = NSRect.null
-        info.enumerateDraggingItems(options: [], for: self, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, stop in
+        firstItem(info) { item in
             frame = item.draggingFrame
             for component in item.imageComponents ?? [] {
                 if let picture = component.contents as? NSImage { image = picture.cgImage(forProposedRect: nil, context: nil, hints: nil) }
                 if let contents = component.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID { image = (contents as! CGImage) }
             }
-            stop.pointee = true
         }
-        if image == nil, isPhoto {
+        let payload = DropReader.read(info.draggingPasteboard)
+        if image == nil, payload.isPhoto || payload.isEmpty {
             image = NSImage(pasteboard: info.draggingPasteboard)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
-        let middle = convert(info.draggingLocation, from: nil)
-        if frame.isNull || frame.width < 8 || frame.height < 8 { frame = NSRect(x: middle.x - 60, y: middle.y - 40, width: 120, height: 80) }
-        if let image { // the browser's own drag picture can be padded or missing; keep the picture's shape
-            let ratio = CGFloat(image.width) / CGFloat(max(image.height, 1))
-            let longest = min(max(frame.width, frame.height), 170)
-            let size = ratio > 1 ? CGSize(width: longest, height: longest / ratio) : CGSize(width: longest * ratio, height: longest)
-            let center = frame.contains(middle) ? NSPoint(x: frame.midX, y: frame.midY) : middle
-            frame = NSRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
-        }
-        return Dragged(image: image, frame: frame)
+        guard let image else { return Dragged(image: Self.linkCard, size: CGSize(width: 132, height: 34), offset: SIMD2(0, 0)) }
+        // The browser's own drag picture can be padded or missing; keep the picture's shape.
+        let ratio = CGFloat(image.width) / CGFloat(max(image.height, 1))
+        let longest = min(max(frame.isNull ? 120 : max(frame.width, frame.height), 40), 170)
+        let size = ratio > 1 ? CGSize(width: longest, height: longest / ratio) : CGSize(width: longest * ratio, height: longest)
+        let mouse = convert(info.draggingLocation, from: nil)
+        let offset = frame.contains(mouse) ? SIMD2(Float(frame.midX - mouse.x), Float(mouse.y - frame.midY)) : SIMD2(0, 0)
+        return Dragged(image: image, size: size, offset: offset)
     }
 
-    func swallow(_ thing: Dragged?) {
-        let card = thing?.image ?? Self.linkCard
-        let frame = thing?.image != nil ? thing!.frame : {
-            let center = thing.map { NSPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? NSPoint(x: bounds.midX, y: bounds.maxY - 20)
-            return NSRect(x: center.x - 66, y: center.y - 17, width: 132, height: 34)
-        }()
-        hole.swallow(card, from: SIMD2(Float(frame.midX - bounds.midX), Float(bounds.midY - frame.midY)), size: frame.size)
+    /// Lets what was dropped fall in. A link that came another way falls in as a card.
+    func swallow() {
+        if let dragged {
+            let last = hole.scene.held ?? item(dragged)
+            hole.swallow(isHolding ? nil : dragged.image, from: last.middle, size: dragged.size)
+        } else {
+            hole.swallow(Self.linkCard, from: SIMD2(0, -Float(bounds.height) / 2 + 20), size: CGSize(width: 132, height: 34))
+        }
+        isHolding = false
+        dragged = nil
     }
 
     /// Stands in for links, which browsers drag as plain text.
-    private static let linkCard: CGImage? = {
+    private static let linkCard: CGImage = {
         let image = NSImage(size: NSSize(width: 264, height: 68), flipped: false) { rect in
             NSColor(white: 0.96, alpha: 1).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 34, yRadius: 34).fill()
@@ -152,7 +219,7 @@ final class VoidCanvas: NSView {
             NSBezierPath(roundedRect: NSRect(x: 68, y: 28, width: 150, height: 12), xRadius: 6, yRadius: 6).fill()
             return true
         }
-        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)!
     }()
 
     // MARK: Mouse

@@ -39,7 +39,7 @@ class VoidStage: NSView, MTKViewDelegate {
         item.contents = card
         item.bounds = CGRect(origin: .zero, size: size)
         self.hole = hole
-        let side = CGFloat(scene.baseShadow) * 15
+        let side = VoidScene.viewSide(diameter: CGFloat(scene.baseShadow) * 5.4, scene.tweaks) + max(size.width, size.height) * 2
         metal.frame = NSRect(x: hole.x - side / 2, y: hole.y - side / 2, width: side, height: side)
     }
 
