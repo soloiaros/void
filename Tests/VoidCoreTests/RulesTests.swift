@@ -202,16 +202,39 @@ private func url(_ text: String) -> URL { URL(string: text)! }
 }
 
 @Suite @MainActor struct SettingsTests {
-    @Test func placementSnapsAndPersists() {
+    @Test func placementPersists() {
         let suite = FileManager.default.temporaryDirectory.appendingPathComponent("void-tests-\(UUID().uuidString)").path
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = VoidSettings(defaults: defaults)
         #expect(settings.anchor == .bottomRight && settings.size == .medium && !settings.isPaused)
-        settings.anchor = VoidAnchor(x: 0.05, y: 0.9).snapped(width: 1400, height: 800)
+        settings.anchor = VoidAnchor(x: 0.05, y: 0.9)
         settings.size = .large
         let reopened = VoidSettings(defaults: defaults)
-        #expect(reopened.anchor == VoidAnchor(x: 0, y: 1) && reopened.size == .large)
-        #expect(VoidAnchor(x: 0.5, y: 0.1).snapped(width: 1400, height: 800) == VoidAnchor(x: 0.5, y: 0))
+        #expect(reopened.anchor == VoidAnchor(x: 0.05, y: 0.9) && reopened.size == .large)
+    }
+
+    @Test func staysExactlyWhereItIsPut() {
+        let room = VoidAnchor.room(in: CGRect(x: 0, y: 70, width: 1470, height: 850), reach: 175)
+        for point in [CGPoint(x: 700, y: 500), CGPoint(x: 200, y: 260), CGPoint(x: 1290, y: 740), CGPoint(x: 183, y: 700)] {
+            let place = VoidAnchor(point, in: room).point(in: room)
+            #expect(abs(place.x - point.x) < 0.01 && abs(place.y - point.y) < 0.01, "it is not pulled to an edge")
+        }
+        // Too far out, it comes back only as far as it takes to be whole.
+        #expect(VoidAnchor(CGPoint(x: 20, y: 500), in: room).point(in: room) == CGPoint(x: 175, y: 500))
+        #expect(VoidAnchor(CGPoint(x: 1460, y: 5), in: room).point(in: room) == CGPoint(x: 1295, y: 245))
+    }
+
+    @Test func isWholeAtEverySize() {
+        let area = CGRect(x: 0, y: 70, width: 1470, height: 850)
+        for reach in [CGFloat(130), 175, 240, 400] {
+            let room = VoidAnchor.room(in: area, reach: reach)
+            for (x, y) in [(0, 0), (1, 1), (0, 1), (1, 0), (0.03, 0.97), (0.5, 0.5)] {
+                let middle = VoidAnchor(x: x, y: y).point(in: room)
+                #expect(area.insetBy(dx: -0.01, dy: -0.01).contains(CGRect(x: middle.x - reach, y: middle.y - reach, width: reach * 2, height: reach * 2)))
+            }
+        }
+        // A display it doesn't fit on has it in the middle.
+        #expect(VoidAnchor(x: 1, y: 0).point(in: VoidAnchor.room(in: CGRect(x: 0, y: 0, width: 300, height: 200), reach: 400)) == CGPoint(x: 150, y: 100))
     }
 }

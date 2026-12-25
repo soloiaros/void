@@ -246,8 +246,7 @@ final class VoidController {
         guard let screen = panel.screen ?? self.screen else { return }
         self.screen = screen
         let room = self.room(on: screen)
-        settings.anchor = VoidAnchor(x: (center.x - room.minX) / room.width, y: (center.y - room.minY) / room.height)
-            .snapped(width: room.width, height: room.height)
+        settings.anchor = VoidAnchor(center, in: room)
         sound.play(.settle)
         glide()
         canvas.look(on: screen)
@@ -325,16 +324,15 @@ final class VoidController {
 
     private var diameter: CGFloat { settings.size.diameter * CGFloat(tweaks.values["size"]) }
 
-    /// Where the middle of the void may be. The bending reaches further out and may run off the edge of the display.
+    /// Where the middle of the void may be: anywhere that all of it, bending included, is still on the display once it is excited.
     private func room(on screen: NSScreen?) -> NSRect {
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let margin = max(diameter * 0.62, CGFloat(tweaks.values["hole"] * VoidScene.unit(diameter: diameter)) * 1.04)
-        return area.insetBy(dx: min(margin, area.width / 2 - 1), dy: min(margin, area.height / 2 - 1))
+        return VoidAnchor.room(in: area, reach: VoidScene.reach(diameter: diameter, tweaks.values))
     }
 
     private var frame: NSRect {
         let room = room(on: current), side = VoidScene.viewSide(diameter: diameter, tweaks.values) + VoidCanvas.margin * 2
-        var middle = NSPoint(x: room.minX + room.width * settings.anchor.x, y: room.minY + room.height * settings.anchor.y)
+        var middle = settings.anchor.point(in: room)
         let clear = diameter * 0.75
         if isPlacing, let dropdown, dropdown.insetBy(dx: -clear, dy: -clear).contains(middle) {
             let left = dropdown.minX - clear

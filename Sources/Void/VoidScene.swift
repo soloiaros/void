@@ -36,12 +36,16 @@ struct VoidScene {
         let outer = tweaks["gasOuter"], gas = 1.02 * outer / (2.598 * (1 - 1 / outer).squareRoot())
         return max(tweaks["bendRadius"] * tweaks["bendReach"], gas, tweaks["hole"] + 0.3)
     }
-    /// Room for the whole lens at its largest, leaning included.
-    static func viewSide(diameter: CGFloat, _ tweaks: TweakValues) -> CGFloat {
+    /// How far from its place any of it ever gets, in points: the whole lens at its largest, leaning included.
+    static func reach(diameter: CGFloat, _ tweaks: TweakValues) -> CGFloat {
         let excite = tweaks["excite"]
-        let room = extent(tweaks) * (openSize + tweaks["swell"]) * (1 + beating * excite)
-            + max(tweaks["lean"] + trembling * excite * excite, tweaks["wander"]) + 0.565
-        return (CGFloat(unit(diameter: diameter) * room) * 2).rounded()
+        let units = extent(tweaks) * (openSize + tweaks["swell"]) * (1 + beating * excite)
+            + max(tweaks["lean"] + trembling * excite * excite, tweaks["wander"])
+        return CGFloat(unit(diameter: diameter) * units)
+    }
+    /// Room for all of that.
+    static func viewSide(diameter: CGFloat, _ tweaks: TweakValues) -> CGFloat {
+        ((reach(diameter: diameter, tweaks) + CGFloat(unit(diameter: diameter)) * 0.565) * 2).rounded()
     }
     /// How large it is with nothing near, next to its size at rest.
     private static let openSize: Float = 0.94
