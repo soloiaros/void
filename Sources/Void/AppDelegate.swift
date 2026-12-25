@@ -76,7 +76,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !popover.isShown { toggleDropdown() }
+        // Void has no icon in the Dock, so a window that is lost behind others is brought back this way.
+        if let window = ["install", "welcome", "permissions"].lazy.compactMap({ self.windows[$0] }).first(where: \.isVisible) {
+            bringForward(window)
+        } else if !popover.isShown { toggleDropdown() }
         return false
     }
 
