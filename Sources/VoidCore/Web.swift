@@ -28,8 +28,9 @@ struct Web: Sendable {
     }
 
     /// Opens an address. The body is only read when it is a web page, so pointing this at a large file is cheap.
-    func open(_ url: URL) async throws -> Page {
+    func open(_ url: URL, headers: [String: String] = [:]) async throws -> Page {
         var request = URLRequest(url: url)
+        headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
         request.setValue("text/html,application/xhtml+xml,image/*,video/*;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
         defer { bytes.task.cancel() }

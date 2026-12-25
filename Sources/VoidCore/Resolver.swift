@@ -23,9 +23,40 @@ struct Resolver: Sendable {
     let engine: VideoEngine?
 
     func resolve(_ payload: DropPayload, folder: URL) async throws -> Resolution {
+        if let found = try await threads(payload) { return found }
         if payload.isPhoto { return try await photo(payload) }
         guard let link = payload.link ?? payload.page else { throw DownloadFailure.noMedia }
         return try await page(link, folder: folder)
+    }
+
+    // MARK: Threads
+
+    /// Nil when the drop isn't from a Threads post, or is a picture that isn't part of it (someone's profile photo, say).
+    private func threads(_ payload: DropPayload) async throws -> Resolution? {
+        guard let (code, page) = [payload.link, payload.page].compactMap({ $0.flatMap(ThreadsPost.address) }).first else { return nil }
+        let post: ThreadsPost?
+        do { post = try await web.open(page, headers: ThreadsPost.headers).html.flatMap { ThreadsPost(html: $0, code: code) } } catch {
+            // The dropped picture itself can still be saved without its page.
+            if payload.images.isEmpty || error is CancellationError || Web.isNetworkLoss(error) { throw error }
+            return nil
+        }
+
+        let item: ThreadsPost.Item?
+        if !payload.images.isEmpty {
+            item = post?.items.first { item in payload.images.contains { item.shows($0.url) } }
+            if item == nil { return nil }
+        } else {
+            guard let post else { throw DownloadFailure(.noMedia, "That post is gone, or needs a sign-in") }
+            // A photo is dragged along with its picture, so a bare link to a post's media was dragged from a video.
+            let isMedia = payload.link?.lastPathComponent == "media"
+            item = (isMedia ? post.items.first { $0.video != nil } : nil) ?? post.items.first
+        }
+        guard let item else { throw DownloadFailure.noMedia }
+        if let video = item.video {
+            return Resolution(media: .file(video), type: .video, isOriginal: true, title: post?.title, page: page,
+                              width: item.width, height: item.height)
+        }
+        return try await largest(of: item.pictures, page: page, title: post?.title)
     }
 
     // MARK: Photos
