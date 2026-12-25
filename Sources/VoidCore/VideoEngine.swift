@@ -55,8 +55,7 @@ public struct VideoEngine: Sendable {
         if json["_has_drm"] as? Bool == true, json["requested_formats"] == nil, json["url"] == nil { throw DownloadFailure.protected }
         let parts = json["requested_formats"] as? [[String: Any]] ?? [json]
         if let failure = Self.withoutPicture(parts, from: json["extractor_key"] as? String) { throw failure }
-        // Some extractors report plain pictures as videos. Those are for the photo path.
-        if let ext = json["ext"] as? String, UTType(filenameExtension: ext)?.conforms(to: .image) == true { throw DownloadFailure.noMedia }
+        if let picture = Self.picture(json) { throw picture }
 
         let file = folder.appendingPathComponent("info.json")
         try JSONSerialization.data(withJSONObject: Self.askingForVideo(json)).write(to: file)
@@ -74,6 +73,14 @@ public struct VideoEngine: Sendable {
             width: json["width"] as? Int, height: height,
             isOriginal: height == nil || tallest == nil || height! >= tallest!, weights: weights,
             codecs: parts.flatMap { [$0["vcodec"], $0["acodec"]].compactMap { $0 as? String } })
+    }
+
+    /// Thrown when the page turns out to be about a picture or a GIF. yt-dlp reports those as videos too, with the address of the original.
+    struct Picture: Error, Equatable { let url: URL }
+
+    static func picture(_ json: [String: Any]) -> Picture? {
+        guard let ext = json["ext"] as? String, UTType(filenameExtension: ext)?.conforms(to: .image) == true else { return nil }
+        return (json["url"] as? String).flatMap(URL.init(string:)).map(Picture.init)
     }
 
     /// yt-dlp asks for everything as if it were a web page, and some sites then send a page about the video instead of the video.
@@ -118,11 +125,12 @@ public struct VideoEngine: Sendable {
     }
 
     /// Best picture plus best sound, joined without re-encoding.
-    private let format = "bv*+ba/b"
+    let format = "bv*+ba/b"
 
-    private var common: [String] {
+    var common: [String] {
         var out = ["--ignore-config", "--no-warnings", "--no-cache-dir", "--socket-timeout", "20", "--retries", "3",
                    // Resolution decides; between equal resolutions prefer the one a Mac plays as it is.
+                   // Not the bitrate: sites get it wrong. X calls a 1.5 Mbps file 10 Mbps.
                    "--format-sort", "res,fps,vcodec:h265,acodec:aac,ext"]
         if let ffmpeg { out += ["--ffmpeg-location", ffmpeg.path] }
         return out

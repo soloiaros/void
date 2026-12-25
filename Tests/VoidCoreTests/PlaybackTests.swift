@@ -32,6 +32,7 @@ import Testing
         ("deep.webm", ["-c:v", "libvpx-vp9", "-profile:v", "2", "-pix_fmt", "yuv420p10le", "-c:a", "libopus"]),
         ("hev1.mp4", ["-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hev1", "-pix_fmt", "yuv420p", "-c:a", "aac"]),
         ("h264.mkv", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"]),
+        ("song.mp4", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "libmp3lame"]),
     ])
     func becomesPlayable(name: String, options: [String]) async throws {
         let file = try await sample(name, options)
@@ -71,6 +72,7 @@ import Testing
         for _ in 0..<1200 where manager.activeCount > 0 { try await Task.sleep(for: .milliseconds(50)) }
         let record = try #require(manager.records.first)
         #expect(record.status == .done && record.isOriginal, "\(record.failureReason ?? "")")
+        #expect(record.width == 320 && record.height == 240)
         #expect(await Playback.plays(try #require(record.fileURL)))
         #expect(try FileManager.default.contentsOfDirectory(atPath: saved.path).count == 1)
     }
@@ -109,6 +111,42 @@ import Testing
         #expect(asked["http_headers"] as? [String: String] == ["Accept": "*/*", "Referer": "https://a.b"] && asked["title"] as? String == "cat")
         let formats = try #require(asked["formats"] as? [[String: Any]])
         #expect(formats.map { ($0["http_headers"] as? [String: String])?["Accept"] } == ["*/*", "video/mp4"] && formats[0]["height"] as? Int == 720)
+    }
+
+    @Test("Of several versions, picks the largest, then one that plays", .enabled(if: VideoEngine.locate() != nil)) func picksTheLargest() async throws {
+        let engine = try #require(VideoEngine.locate())
+        func version(_ id: String, _ height: Int, _ codec: String, _ rate: Double) -> [String: Any] {
+            ["format_id": id, "url": "https://a.b/\(id).mp4", "ext": "mp4", "protocol": "https", "width": height * 16 / 9, "height": height,
+             "tbr": rate, "vcodec": codec, "acodec": "mp4a.40.2"]
+        }
+        func choice(_ versions: [[String: Any]]) async throws -> String {
+            let info: [String: Any] = ["id": "1", "title": "t", "extractor": "test", "extractor_key": "Test", "webpage_url": "https://a.b/", "formats": versions]
+            let file = folder.appendingPathComponent("\(UUID().uuidString).json")
+            try JSONSerialization.data(withJSONObject: info).write(to: file)
+            let result = try await ChildProcess(engine.ytdlp, engine.common + ["--load-info-json", file.path, "--format", engine.format, "--print", "%(format_id)s"],
+                                                environment: ["PATH": "/usr/bin:/bin"]).run()
+            #expect(result.status == 0, "\(result.errors)")
+            return String(decoding: result.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        #expect(try await choice([version("tall", 2160, "vp09.00.51.08", 4000), version("dense", 1080, "avc1.640032", 9000)]) == "tall")
+        #expect(try await choice([version("plays", 1080, "avc1.640032", 4000), version("doesNot", 1080, "vp09.00.40.08", 6000), version("neither", 1080, "av01.0.08M.08", 5000)]) == "plays")
+    }
+
+    @Test func aPageAboutAPictureIsNotAboutAVideo() {
+        let gif = VideoEngine.picture(["ext": "gif", "url": "https://a.b/earth.gif", "title": "Earth"])
+        #expect(gif == VideoEngine.Picture(url: URL(string: "https://a.b/earth.gif")!))
+        #expect(VideoEngine.picture(["ext": "mp4", "url": "https://a.b/earth.mp4"]) == nil && VideoEngine.picture([:]) == nil)
+    }
+
+    @Test func takesTheLargestVersionOfAPagesFirstVideo() {
+        func first(_ html: String) -> String? { Resolver.videoFiles(HTMLScan(html), base: URL(string: "https://a.b/")!).first?.lastPathComponent }
+        #expect(first("""
+        <video poster="p.jpg"><source src="s.webm" data-width="426" data-height="240"><source src="l.webm" data-width="854" data-height="480"><source src="m.mov" data-width="640"></video>
+        <video><source src="other.mp4" height="2160"></video>
+        """) == "l.webm")
+        #expect(first(#"<video><source src="a.mp4" label="360p"><source src="b.mp4" label="1080p"><source src="c.mp4" label="720p"></video>"#) == "b.mp4")
+        #expect(first(#"<video><source src="mp4.mp4" type="video/mp4"><source src="webm.webm" type="video/webm"></video>"#) == "mp4.mp4")
+        #expect(first(#"<video src="own.mp4" height="300"></video>"#) == "own.mp4")
     }
 
     @Test func onlyRelabelsWhatIsAlreadyFine() throws {

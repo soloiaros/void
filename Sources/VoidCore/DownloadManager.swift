@@ -343,16 +343,18 @@ struct DownloadJob: Sendable {
 
         var details = try inspect(staged, found: found, mime: mime, mediaURL: mediaURL)
         var isConverted = false
-        if details.type == .video, let playback = engine?.playback {
+        if details.type == .video {
             let named = staging.appendingPathComponent("video").appendingPathExtension(details.ext) // macOS goes by the name
             try files.moveItem(at: staged, to: named)
             staged = named
             let isLonger = isLonger
-            if case .converted(let file) = try await playback.madePlayable(staged, in: staging, progress: { if isLonger { progress(0.5 + $0 * 0.5) } }) {
+            if let playback = engine?.playback,
+               case .converted(let file) = try await playback.madePlayable(staged, in: staging, progress: { if isLonger { progress(0.5 + $0 * 0.5) } }) {
                 staged = file
                 details.ext = "mp4"
                 isConverted = true
             }
+            if let size = await Playback.size(of: staged) { (details.width, details.height) = (Int(size.width.rounded()), Int(size.height.rounded())) }
         }
         let page = payload.page ?? found.page ?? payload.sourceURL
         let site = page.map(FileNaming.siteName) ?? "web"
