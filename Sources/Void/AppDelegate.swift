@@ -32,7 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         let dropdown = NSHostingController(rootView: DropdownView(settings: settings, downloads: downloads, tweaks: tweaks, actions: DropdownActions(
             chooseFolder: { [weak self] in self?.chooseFolder() },
             showPermissions: { [weak self] in self?.showPermissions() },
-            setLaunchAtLogin: { on in
+            setLaunchAtLogin: { [settings] on in
+                settings.loginDecided = true
                 do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() } catch { NSLog("Void: login item: \(error)") }
                 return SMAppService.mainApp.status == .enabled
             },
@@ -61,7 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
         UNUserNotificationCenter.current().delegate = self
         NSApp.servicesProvider = self
-        if !settings.welcomeSeen { showWelcome() }
+        let isInstalled = AppHome.isInstalled(Bundle.main.bundleURL)
+        if !isInstalled, !settings.welcomeSeen || AppHome.isTemporary(Bundle.main.bundleURL) { showInstall() } else { begin() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -149,10 +151,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
     // MARK: Windows
 
+    /// The first thing after opening, once Void is where it should be or was told to stay where it is.
+    private func begin() {
+        if settings.welcomeSeen { launchAtLoginByDefault() } else { showWelcome() }
+    }
+
+    private func showInstall() {
+        let model = InstallModel()
+        model.mayReplace = { [unowned model] in
+            guard model.isAlreadyThere else { return true }
+            let alert = NSAlert()
+            alert.messageText = "Void is already in Applications"
+            alert.informativeText = "Replace it with this copy? The one that is there now goes to the Trash. Your downloads and settings stay as they are."
+            alert.addButton(withTitle: "Replace")
+            alert.addButton(withTitle: "Cancel")
+            return alert.runModal() == .alertFirstButtonReturn
+        }
+        model.installed = { home in
+            let options = NSWorkspace.OpenConfiguration()
+            options.createsNewApplicationInstance = true // or macOS would only bring this copy forward
+            NSWorkspace.shared.openApplication(at: home, configuration: options) { _, error in
+                if let error { NSLog("Void: could not open the installed copy: \(error)") }
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+        }
+        present("install", title: "Void", InstallView(model: model) { [weak self] in
+            self?.windows["install"]?.close()
+            self?.begin()
+        })
+    }
+
+    /// On unless it is turned off, but only for a Void that is installed: anything else may be gone at the next login.
+    private func launchAtLoginByDefault() {
+        guard !settings.loginDecided, AppHome.isInstalled(Bundle.main.bundleURL) else { return }
+        settings.loginDecided = true
+        do { try SMAppService.mainApp.register() } catch { NSLog("Void: login item: \(error)") }
+    }
+
     private func showWelcome() {
         present("welcome", title: "Welcome to Void", WelcomeView(permissions: permissions) { [weak self] in
             guard let self else { return }
             settings.welcomeSeen = true
+            launchAtLoginByDefault()
             windows["welcome"]?.close()
             // Let the first drag be tried straight away, with the void in view.
             theVoid.beginPlacing(on: NSScreen.main)
