@@ -22,10 +22,36 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     private let lock = NSLock()
     private var latest: Frame?
     private var isWatching = false
+    private var hasFrames = false
     private var stream: SCStream?
     private var hasStarted = false // until then, a new filter is lost
     private var display: CGDirectDisplayID?
     @MainActor private var filters: [CGDirectDisplayID: SCContentFilter] = [:]
+    /// What the pointer carries, as macOS shows it. Browsers rarely hand that picture over, or take a while to.
+    @MainActor private(set) var carried: CGImage?
+    @MainActor private var search = 0 // the latest look for it; an earlier one stops
+
+    /// Now and then macOS never answers a question about the screen. This stops waiting, so it can be asked again.
+    @MainActor private final class Answer<Value> {
+        private var waiting: CheckedContinuation<Value?, Never>?
+
+        static func to(_ question: @escaping @MainActor () async -> Value?, within limit: Duration) async -> Value? {
+            let answer = Answer()
+            return await withCheckedContinuation { waiting in
+                answer.waiting = waiting
+                Task { answer.settle(await question()) }
+                Task {
+                    try? await Task.sleep(for: limit)
+                    answer.settle(nil)
+                }
+            }
+        }
+
+        private func settle(_ value: Value?) {
+            waiting?.resume(returning: value)
+            waiting = nil
+        }
+    }
 
     init(device: MTLDevice) { self.device = device }
 
@@ -56,7 +82,10 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         guard Self.isAllowed, let id, id != display else { return }
         hide()
         display = id
-        lock.withLock { isWatching = true }
+        lock.withLock {
+            isWatching = true
+            hasFrames = false
+        }
         let size = CGSize(width: screen.frame.width * screen.backingScaleFactor, height: screen.frame.height * screen.backingScaleFactor)
         Task { @MainActor in
             if filters[id] == nil { await prepare(without: window) }
@@ -76,24 +105,55 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     }
 
     /// Leaves out the picture that follows the pointer during a drag. Otherwise the void bends that as well,
-    /// and a ghost trails behind the real thing. macOS puts the picture up shortly after the drag begins, so this looks a few times.
+    /// and a ghost trails behind the real thing. macOS puts the picture up shortly after the drag begins, and the capture
+    /// can take more than a second to start, so this keeps looking for as long as the void is open.
     @MainActor func leaveOutWhatIsDragged(without window: NSWindow) async {
-        for _ in 0..<12 {
+        search += 1
+        carried = nil
+        let mine = search, own = CGWindowID(window.windowNumber), began = ContinuousClock.now
+        var content: SCShareableContent?, isLeftOut = false, patience = Duration.milliseconds(400)
+        while search == mine, let id = display {
             let dragged = Self.draggedWindows()
-            if let stream, hasStarted, let id = display, !dragged.isEmpty {
-                guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
-                      let screen = content.displays.first(where: { $0.displayID == id }), self.stream === stream else { return }
-                let own = CGWindowID(window.windowNumber)
-                let hidden = content.windows.filter { $0.windowID == own || dragged.contains($0.windowID) }
-                do {
-                    try await stream.updateContentFilter(SCContentFilter(display: screen, excludingWindows: hidden))
-                    VoidLog.drag("left \(hidden.count { $0.windowID != own }) of \(dragged.count) dragged pictures out of the screen behind")
-                } catch { VoidLog.drag("could not leave the dragged picture out") }
-                return
+            if !dragged.isEmpty, content?.windows.contains(where: { dragged.contains($0.windowID) }) != true {
+                content = await Answer.to({ try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }, within: patience)
+                if content == nil { patience *= 2 } // a busy Mac may just need longer
+                let pictures = content?.windows.filter { dragged.contains($0.windowID) } ?? []
+                if let largest = pictures.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
+                    Task { // on its own, as leaving it out is more urgent
+                        if let picture = await Self.picture(of: largest), search == mine { carried = picture }
+                    }
+                }
             }
-            try? await Task.sleep(for: .milliseconds(80))
+            // Frames prove the capture is running, even when macOS hasn't said so yet.
+            let isSure = hasStarted
+            if let stream, isSure || lock.withLock({ hasFrames }), let content, let screen = content.displays.first(where: { $0.displayID == id }) {
+                let hidden = content.windows.filter { $0.windowID == own || dragged.contains($0.windowID) }
+                let found = hidden.count { $0.windowID != own }
+                let filter = SCContentFilter(display: screen, excludingWindows: hidden)
+                if found > 0, await Answer.to({ (try? await stream.updateContentFilter(filter)) != nil }, within: .seconds(1)) == true {
+                    if !isLeftOut { VoidLog.drag("left \(found) of \(dragged.count) dragged pictures out of the screen behind") }
+                    isLeftOut = true
+                    if isSure { return } // or else once more, as a filter that comes too early is lost
+                }
+            }
+            // Often at first, then only now and then: some drags have no picture at all.
+            try? await Task.sleep(for: .milliseconds(!isLeftOut && ContinuousClock.now - began < .seconds(2) ? 60 : 300))
         }
-        VoidLog.drag("found no dragged picture to leave out")
+        if search == mine, !isLeftOut { VoidLog.drag("found no dragged picture to leave out") }
+    }
+
+    private static func picture(of window: SCWindow) async -> CGImage? {
+        let longest = max(window.frame.width, window.frame.height)
+        guard longest > 1 else { return nil }
+        let scale = min(2, 1024 / longest)
+        let configuration = SCStreamConfiguration()
+        configuration.width = max(Int(window.frame.width * scale), 1)
+        configuration.height = max(Int(window.frame.height * scale), 1)
+        configuration.colorSpaceName = CGColorSpace.displayP3
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.showsCursor = false
+        return try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window),
+                                                           configuration: configuration)
     }
 
     /// Windows on the level macOS keeps for what is being dragged.
@@ -112,6 +172,7 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         stream?.stopCapture { _ in }
         stream = nil
         hasStarted = false
+        carried = nil
     }
 
     private static func configuration(_ size: CGSize) -> SCStreamConfiguration {
@@ -131,7 +192,11 @@ final class ScreenBehind: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: IOSurfaceGetWidth(surface),
                                                                  height: IOSurfaceGetHeight(surface), mipmapped: false)
         guard let texture = device.makeTexture(descriptor: descriptor, iosurface: surface, plane: 0) else { return }
-        lock.withLock { if isWatching { latest = Frame(texture: texture, sample: sample) } }
+        lock.withLock {
+            guard isWatching else { return }
+            latest = Frame(texture: texture, sample: sample)
+            hasFrames = true
+        }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

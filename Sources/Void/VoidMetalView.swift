@@ -66,6 +66,9 @@ final class VoidMetalView: MTKView, MTKViewDelegate {
         Task { await behind.leaveOutWhatIsDragged(without: window) }
     }
 
+    /// What the pointer carries, once macOS has shown it.
+    var carried: CGImage? { behind?.carried }
+
     /// Draws what is being dragged from now on. Where it is comes from `scene.held`.
     func hold(_ image: CGImage) { renderer?.item = renderer?.texture(from: image) }
 

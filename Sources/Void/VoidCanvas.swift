@@ -9,6 +9,7 @@ final class VoidCanvas: NSView {
         var image: CGImage
         var size: CGSize
         var offset: SIMD2<Float>
+        var isStandIn = false // a card, until the real picture turns up
     }
 
     /// Room around the void for the whole of what is being pulled in.
@@ -129,6 +130,11 @@ final class VoidCanvas: NSView {
             VoidLog.drag("came in reach, allows \(sender.draggingSourceOperationMask.rawValue)")
             controller?.cameInReach(sender.draggingPasteboard)
         }
+        if dragged?.isStandIn == true, hole.carried != nil {
+            let thing = look(at: sender)
+            dragged = thing
+            if isHolding { hole.hold(thing.image) }
+        }
         if let dragged, model.mode == .inviting {
             if hole.scene.grip(on: item(dragged)) > 0 { hold(dragged, sender) } else { letGo(sender) }
         }
@@ -192,11 +198,20 @@ final class VoidCanvas: NSView {
                 if let contents = component.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID { image = (contents as! CGImage) }
             }
         }
-        VoidLog.drag("picture: \(image.map { "\($0.width) x \($0.height)" } ?? "none") in \(frame.width) x \(frame.height)")
-        if image == nil, info.draggingPasteboard.availableType(from: [.tiff, .png]) != nil {
-            image = NSImage(pasteboard: info.draggingPasteboard)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        var source = "the drag"
+        // Browsers show a link as one line of small text, which would only be a smudge once it bends.
+        let isLine = !frame.isNull && frame.height < 28
+        if image == nil, !isLine {
+            source = "the screen"
+            image = hole.carried
+            if image == nil, info.draggingPasteboard.availableType(from: [.tiff, .png]) != nil {
+                source = "the browser" // which can take a tenth of a second
+                image = NSImage(pasteboard: info.draggingPasteboard)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            }
         }
-        guard let image else { return Dragged(image: Self.linkCard, size: CGSize(width: 132, height: 34), offset: SIMD2(0, 0)) }
+        let found = image.map { "\($0.width) x \($0.height) from \(source)" } ?? (isLine ? "a card, for a link" : "none")
+        VoidLog.drag("picture: \(found), shown at \(frame.width) x \(frame.height)")
+        guard let image else { return Dragged(image: Self.linkCard, size: CGSize(width: 132, height: 34), offset: SIMD2(0, 0), isStandIn: !isLine) }
         // The browser's own drag picture can be padded or missing; keep the picture's shape.
         let ratio = CGFloat(image.width) / CGFloat(max(image.height, 1))
         let longest = min(max(frame.isNull ? 120 : max(frame.width, frame.height), 40), 170)
