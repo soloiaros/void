@@ -104,6 +104,8 @@ public struct DownloadRecord: Codable, Identifiable, Equatable, Sendable {
     public var width: Int?
     public var height: Int?
     public var isOriginal: Bool
+    /// The site's own file doesn't play on this Mac, so this is a copy that does, at the same size.
+    public var isConverted: Bool?
     public var status: DownloadStatus
     public var failureKind: FailureKind?
     public var failureReason: String?

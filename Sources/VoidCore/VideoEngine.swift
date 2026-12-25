@@ -21,6 +21,8 @@ public struct VideoEngine: Sendable {
         return VideoEngine(ytdlp: ytdlp, ffmpeg: find("ffmpeg"))
     }
 
+    var playback: Playback? { ffmpeg.map(Playback.init) }
+
     struct Info: Sendable {
         let file: URL
         let title: String?
@@ -33,6 +35,7 @@ public struct VideoEngine: Sendable {
         let isOriginal: Bool
         /// Share of the total bytes in each part (picture, then sound).
         let weights: [Double]
+        var codecs: [String] = []
     }
 
     func probe(_ url: URL, folder: URL) async throws -> Info {
@@ -69,7 +72,8 @@ public struct VideoEngine: Sendable {
             isGeneric: Self.isGeneric(json["extractor_key"] as? String),
             isOneOfSeveral: isOrdinaryPage && count > 1,
             width: json["width"] as? Int, height: height,
-            isOriginal: height == nil || tallest == nil || height! >= tallest!, weights: weights)
+            isOriginal: height == nil || tallest == nil || height! >= tallest!, weights: weights,
+            codecs: parts.flatMap { [$0["vcodec"], $0["acodec"]].compactMap { $0 as? String } })
     }
 
     /// On a site for music, only having sound is the answer. On an ordinary page it is a clip next to whatever the page is about.
@@ -103,8 +107,8 @@ public struct VideoEngine: Sendable {
 
     private var common: [String] {
         var out = ["--ignore-config", "--no-warnings", "--no-cache-dir", "--socket-timeout", "20", "--retries", "3",
-                   // Resolution decides; between equal resolutions prefer the file that plays everywhere.
-                   "--format-sort", "res,fps,ext"]
+                   // Resolution decides; between equal resolutions prefer the one a Mac plays as it is.
+                   "--format-sort", "res,fps,vcodec:h265,acodec:aac,ext"]
         if let ffmpeg { out += ["--ffmpeg-location", ffmpeg.path] }
         return out
     }
@@ -161,7 +165,7 @@ private final class PartMeter: @unchecked Sendable {
 }
 
 /// Runs a helper program, streaming its output. Cancelling the task interrupts it and waits for it to exit.
-private final class ChildProcess: @unchecked Sendable {
+final class ChildProcess: @unchecked Sendable {
     struct Result { let status: Int32; let output: Data; let errors: String }
 
     private let process = Process()
