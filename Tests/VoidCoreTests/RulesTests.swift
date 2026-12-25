@@ -132,7 +132,7 @@ private func url(_ text: String) -> URL { URL(string: text)! }
 
 @Suite @MainActor struct SettingsTests {
     @Test func placementSnapsAndPersists() {
-        let suite = "void-tests-\(UUID().uuidString)"
+        let suite = FileManager.default.temporaryDirectory.appendingPathComponent("void-tests-\(UUID().uuidString)").path
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = VoidSettings(defaults: defaults)

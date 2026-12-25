@@ -38,7 +38,8 @@ import Testing
     }
 
     private func scratch() throws -> UserDefaults {
-        let name = "app.void.mac.tests.\(UUID().uuidString)"
+        // A path, so nothing is left among the settings of real apps.
+        let name = FileManager.default.temporaryDirectory.appendingPathComponent("void-tests-\(UUID().uuidString)").path
         return try #require(UserDefaults(suiteName: name))
     }
 
