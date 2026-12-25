@@ -1,9 +1,12 @@
 import SwiftUI
+import VoidCore
 
 struct WelcomeView: View {
     @ObservedObject var permissions: Permissions
+    @ObservedObject var settings: VoidSettings
     let finish: () -> Void
-    @State private var step = 0
+
+    private var step: Int { min(max(settings.welcomeStep, 0), 2) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,9 +25,9 @@ struct WelcomeView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             HStack {
-                if step > 0 { Button("Back") { step -= 1 } }
+                if step > 0 { Button("Back") { settings.welcomeStep = step - 1 } }
                 Spacer()
-                Button(step < 2 ? "Continue" : "Start using Void") { if step < 2 { step += 1 } else { finish() } }
+                Button(step < 2 ? "Continue" : "Start using Void") { if step < 2 { settings.welcomeStep = step + 1 } else { finish() } }
                     .keyboardShortcut(.defaultAction)
             }
             .controlSize(.large)

@@ -64,8 +64,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
         UNUserNotificationCenter.current().delegate = self
         NSApp.servicesProvider = self
-        let isInstalled = AppHome.isInstalled(Bundle.main.bundleURL)
-        if !isInstalled, !settings.welcomeSeen || AppHome.isTemporary(Bundle.main.bundleURL) { showInstall() } else { begin() }
+        let app = Bundle.main.bundleURL, isBack = settings.awaitsScreen && ScreenBehind.isAllowed
+        if isBack { settings.awaitsScreen = false }
+        switch FirstWindow.choose(isInstalled: AppHome.isInstalled(app), isTemporary: AppHome.isTemporary(app), welcomeSeen: settings.welcomeSeen, isBack: isBack) {
+        case .install: showInstall()
+        case .welcome, .nothing: begin()
+        case .permissions:
+            begin()
+            showPermissions()
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -208,7 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     }
 
     private func showWelcome() {
-        present("welcome", title: "Welcome to Void", WelcomeView(permissions: permissions) { [weak self] in
+        present("welcome", title: "Welcome to Void", WelcomeView(permissions: permissions, settings: settings) { [weak self] in
             guard let self else { return }
             settings.welcomeSeen = true
             launchAtLoginByDefault()
@@ -244,8 +251,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             windows[key] = window
             return window
         }()
+        bringForward(window)
+    }
+
+    private func bringForward(_ window: NSWindow) {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless() // macOS may keep System Settings in front when it restarts Void
     }
 
     // MARK: Services menu
