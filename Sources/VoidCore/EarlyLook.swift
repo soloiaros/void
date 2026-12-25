@@ -17,7 +17,7 @@ public struct EarlyLook {
     /// The late reading, unless it lost something the early one had.
     public func fuller(than late: DropPayload, count: Int) -> DropPayload {
         guard let payload, count == self.count else { return late }
-        let lostPicture = late.images.isEmpty && !payload.images.isEmpty
+        let lostPicture = !late.hasPicture && payload.hasPicture
         return late.isEmpty || lostPicture ? payload : late
     }
 }

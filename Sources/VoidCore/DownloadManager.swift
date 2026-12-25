@@ -299,6 +299,8 @@ struct DownloadJob: Sendable {
             mediaURL = found.page
         case .local(let url):
             try files.copyItem(at: url, to: staged)
+        case .inline(let data):
+            try data.write(to: staged)
         }
 
         let details = try inspect(staged, found: found, mime: mime, mediaURL: mediaURL)

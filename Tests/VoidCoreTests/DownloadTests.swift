@@ -120,6 +120,46 @@ func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1
         #expect(full.width == 400 && full.isOriginal)
     }
 
+    /// Some pages carry small photos inside themselves, so there is no address to download.
+    @Test func savesAPhotoThePageCarriesInside() async throws {
+        let photo = picture(300, 200)
+        let html = "<img src=\"data:image/png;base64,\(photo.base64EncodedString())\" alt=\"Inside\">"
+        let drop = DropReader.read(html: html, address: nil, name: nil, page: nil)
+        #expect(drop.isPhoto && drop.images.isEmpty && drop.inlinePicture == photo)
+        let record = try await run(drop)
+        #expect(record.status == .done && record.width == 300 && record.title == "Inside")
+        let saved = try Data(contentsOf: folder.appendingPathComponent(try #require(files.first)))
+        #expect(files.count == 1 && saved == photo)
+        // It isn't written to the history.
+        let kept = try Data(contentsOf: root.appendingPathComponent("support/history.json"))
+        #expect(kept.count < 2000)
+    }
+
+    @Test func aPlaceholderIsNotAPhoto() {
+        let dot = picture(1, 1).base64EncodedString()
+        let drop = DropReader.read(html: "<a href=\"https://a.example/post\"><img src=\"data:image/png;base64,\(dot)\"></a>", address: nil, name: nil, page: nil)
+        #expect(!drop.isPhoto && drop.link?.path() == "/post")
+        let blank = DropReader.read(html: #"<img src="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E">"#, address: nil, name: nil, page: nil)
+        #expect(blank.isEmpty)
+    }
+
+    /// An image search shows a preview, and names the real picture in the link around it.
+    @Test func anImageSearchLeadsToTheOriginal() async throws {
+        let site = try await TestSite()
+        site["/full.png"] = .init(type: "image/png", body: picture(900, 600))
+        let preview = picture(90, 60).base64EncodedString()
+        func search(_ file: String) -> DropPayload {
+            let link = "https://www.google.com/imgres?imgurl=\(site.base.appending(path: file).absoluteString)&amp;imgrefurl=\(site.base.appending(path: "about").absoluteString)&amp;w=900&amp;h=600"
+            return DropReader.read(html: "<a href=\"\(link)\"><img src=\"data:image/png;base64,\(preview)\" alt=\"Dunes\"></a>", address: nil, name: nil, page: nil)
+        }
+        let found = try await run(search("full.png"))
+        #expect(found.status == .done && found.width == 900 && found.isOriginal)
+        #expect(found.payload.page?.path() == "/about")
+        // When the site won't hand it over, the preview is still better than nothing, and is marked.
+        let fallback = try await run(search("gone.png"))
+        #expect(fallback.status == .done && fallback.width == 90 && !fallback.isOriginal)
+    }
+
     @Test func findsTheMainPhotoOfALinkedPage() async throws {
         let site = try await TestSite()
         site["/post"] = .init(body: Data(#"""

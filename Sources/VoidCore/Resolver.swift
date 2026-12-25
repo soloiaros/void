@@ -7,6 +7,7 @@ struct Resolver: Sendable {
         case file(URL)
         case stream(VideoEngine.Info)
         case local(URL)
+        case inline(Data)
     }
 
     struct Resolution: Sendable {
@@ -79,8 +80,10 @@ struct Resolver: Sendable {
             return found
         } catch {
             if error is CancellationError || Web.isNetworkLoss(error) { throw error }
-            guard let copy = payload.browserCopy, FileManager.default.fileExists(atPath: copy.path) else { throw error }
-            return Resolution(media: .local(copy), type: .photo, isOriginal: payload.images.isEmpty,
+            let media: Media
+            if let copy = payload.browserCopy, FileManager.default.fileExists(atPath: copy.path) { media = .local(copy) }
+            else if let picture = payload.inlinePicture { media = .inline(picture) } else { throw error }
+            return Resolution(media: media, type: .photo, isOriginal: payload.images.isEmpty,
                               title: payload.pageTitle ?? payload.altText, page: payload.page ?? payload.link)
         }
     }

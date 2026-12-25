@@ -114,7 +114,7 @@ final class VoidController {
 
         // Only photos can be missing the page they came from; a link or tab already is the page.
         let isPhoto = payload.isPhoto || payload.isEmpty
-        let copy = BrowserCopy.receive(isPhoto ? promises.first : nil)
+        let copy = BrowserCopy.receive(isPhoto && payload.inlinePicture == nil ? promises.first : nil)
         let app = sourceApp
         Task {
             if isPhoto {

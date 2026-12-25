@@ -54,8 +54,12 @@ public struct DropPayload: Codable, Equatable, Sendable {
     public var altText: String?
     /// The browser's own copy of a dropped photo. Used only when no address can be downloaded.
     public var browserCopy: URL?
+    /// A photo the page carries inside itself instead of linking to it. Too large to keep in the history.
+    public var inlinePicture: Data?
     /// Which photo or video of a post that has several, counted from 0. Nil means all of them.
     public var item: Int?
+
+    private enum CodingKeys: String, CodingKey { case images, link, page, pageTitle, altText, browserCopy, item }
 
     public init(images: [OfferedImage] = [], link: URL? = nil, page: URL? = nil,
                 pageTitle: String? = nil, altText: String? = nil, browserCopy: URL? = nil) {
@@ -67,11 +71,12 @@ public struct DropPayload: Codable, Equatable, Sendable {
         self.browserCopy = browserCopy
     }
 
-    public var isEmpty: Bool { images.isEmpty && link == nil && browserCopy == nil }
+    public var hasPicture: Bool { !images.isEmpty || browserCopy != nil || inlinePicture != nil }
+    public var isEmpty: Bool { !hasPicture && link == nil }
 
     /// A thumbnail that links to a video page stands for that video, not for the thumbnail image.
     public var isPhoto: Bool {
-        guard !images.isEmpty || browserCopy != nil else { return false }
+        guard hasPicture else { return false }
         if let link, VideoPages.matches(link) { return false }
         return true
     }
