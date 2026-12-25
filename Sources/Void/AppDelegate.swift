@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         drags.start()
 
         downloads.onFinish = { [weak self] record in
-            self?.theVoid.finished(record)
+            self?.theVoid.finished()
             self?.notify(record)
         }
         // These publish just before the value changes, so the reaction waits for the next turn of the run loop.
@@ -166,13 +166,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
     // MARK: Notifications
 
+    /// One notification per drop, once all of it is finished.
     private func notify(_ record: DownloadRecord) {
-        guard settings.notifies, record.status == .done || record.status == .failed else { return }
+        let drop = record.drop ?? record.id
+        guard settings.notifies, let outcome = downloads.outcome(ofDrop: drop) else { return }
         let content = UNMutableNotificationContent()
-        content.title = record.status == .done ? "Saved" : "Couldn't save"
-        content.subtitle = record.status == .done && !record.isOriginal ? "Not original quality" : ""
-        content.body = record.status == .done ? record.displayName : "\(record.failureReason ?? "The download failed"): \(record.title)"
-        if let path = record.filePath { content.userInfo = ["path": path] }
+        switch outcome {
+        case .saved(let count, let original):
+            content.title = count == 1 ? "Saved" : "Saved \(count) files"
+            content.subtitle = original ? "" : "Not original quality"
+            content.body = count == 1 ? record.displayName : record.title
+        case .failed(let reason):
+            content.title = "Couldn't save" + (downloads.drop(drop).count > 1 ? " everything" : "")
+            content.body = "\(reason): \(record.title)"
+        case .cancelled: return
+        }
+        if let path = downloads.drop(drop).compactMap(\.filePath).first { content.userInfo = ["path": path] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: record.id.uuidString, content: content, trigger: nil))
     }
 

@@ -105,8 +105,8 @@ final class VoidController {
         tracked = id
         after(Double(VoidScene.fallTime)) { [weak self] in
             // A small file can be finished before the gulp is.
-            guard let self, tracked == id, let record = downloads.record(id) else { return }
-            if record.status.isActive { show(.working(downloads.progress[id])) } else { showResult(record) }
+            guard let self, tracked == id, !downloads.drop(id).isEmpty else { return }
+            if let outcome = downloads.outcome(ofDrop: id) { showResult(outcome) } else { show(.working(downloads.progress(ofDrop: id))) }
         }
     }
 
@@ -114,40 +114,40 @@ final class VoidController {
 
     func progressChanged() {
         guard let tracked, case .working = model.mode else { return }
-        guard downloads.record(tracked) != nil else { // removed from the history while it was running
+        guard !downloads.drop(tracked).isEmpty else { // removed from the history while it was running
             self.tracked = nil
             return hide()
         }
-        model.mode = .working(downloads.progress[tracked])
+        model.mode = .working(downloads.progress(ofDrop: tracked))
     }
 
-    func finished(_ record: DownloadRecord) {
+    func finished() {
         // While the void is still swallowing, `begin` shows the result once the gulp is over.
-        guard record.id == tracked, model.mode != .swallowing else { return }
-        showResult(record)
+        guard let tracked, model.mode != .swallowing, let outcome = downloads.outcome(ofDrop: tracked) else { return }
+        showResult(outcome)
     }
 
-    private func showResult(_ record: DownloadRecord) {
+    private func showResult(_ outcome: DropOutcome) {
         guard !isInviting, !isPlacing else {
             tracked = nil
             return
         }
         tracked = nil
-        switch record.status {
-        case .done:
-            show(.succeeded(original: record.isOriginal))
+        switch outcome {
+        case .saved(_, let original):
+            show(.succeeded(original: original))
             hide(after: 1.3)
-        case .failed:
-            show(.failed(record.failureReason ?? "The download failed"))
+        case .failed(let reason):
+            show(.failed(reason))
             hide(after: 4)
-        default:
+        case .cancelled:
             hide()
         }
     }
 
     func cancelTracked() {
         guard case .working = model.mode, let tracked else { return }
-        downloads.cancel(tracked)
+        downloads.cancelDrop(tracked)
     }
 
     // MARK: Placement
@@ -187,8 +187,8 @@ final class VoidController {
     /// Goes back to whatever is still true once a drag or the dropdown is over.
     private func settleDown() {
         if isPlacing { return show(.placing) }
-        if let tracked, let record = downloads.record(tracked), record.status.isActive {
-            return show(.working(downloads.progress[tracked]))
+        if let tracked, downloads.drop(tracked).contains(where: { $0.status.isActive }) {
+            return show(.working(downloads.progress(ofDrop: tracked)))
         }
         hide()
     }
