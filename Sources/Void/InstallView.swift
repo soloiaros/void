@@ -82,7 +82,7 @@ final class InstallStage: VoidStage {
         home = CGPoint(x: InstallArt.app.x, y: InstallArt.size.height - InstallArt.app.y)
         at = home
         super.init()
-        scene.baseShadow = Float(InstallArt.shadow)
+        scene.unit = Float(InstallArt.unit)
         scene.stage = .resting
         NotificationCenter.default.addObserver(forName: Self.drop, object: model, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.letGo() }
@@ -144,7 +144,7 @@ final class InstallStage: VoidStage {
         grab = nil
         NSCursor.arrow.set()
         // Anywhere the picture looks bent is close enough, as on the screen.
-        let reach = CGFloat(scene.baseShadow * VoidScene.extent(scene.tweaks) * 1.36)
+        let reach = CGFloat(scene.unit * VoidScene.extent(scene.tweaks) * 1.36)
         if hypot(at.x - hole.x, at.y - hole.y) < reach { letGo() }
     }
 

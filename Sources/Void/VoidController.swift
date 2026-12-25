@@ -261,7 +261,7 @@ final class VoidController {
     /// Where the middle of the void may be. The bending reaches further out and may run off the edge of the display.
     private func room(on screen: NSScreen?) -> NSRect {
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let margin = diameter * 0.62
+        let margin = max(diameter * 0.62, CGFloat(tweaks.values["hole"] * VoidScene.unit(diameter: diameter)) * 1.04)
         return area.insetBy(dx: min(margin, area.width / 2 - 1), dy: min(margin, area.height / 2 - 1))
     }
 

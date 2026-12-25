@@ -29,7 +29,7 @@ struct DemoScript {
         if time < release {
             isDropped = false
             let t = Float(min(max((time - 0.7) / 1.15, 0), 1)), eased = t * t * (3 - 2 * t)
-            let end = start / max((start * start).sum().squareRoot(), 1) * scene.baseShadow * 2.4
+            let end = start / max((start * start).sum().squareRoot(), 1) * (scene.holeRadius + scene.unit)
             let at = start + (end - start) * eased
             scene.stage = time < 0.35 ? .hidden : .inviting
             scene.pointer = at
@@ -60,7 +60,7 @@ final class DemoStage: VoidStage {
         self.asset = asset
         super.init()
         layer?.cornerRadius = 12
-        scene.baseShadow = 19
+        scene.unit = 19
         setAccessibilityElement(false)
     }
 

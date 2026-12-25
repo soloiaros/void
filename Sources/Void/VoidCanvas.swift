@@ -61,7 +61,8 @@ final class VoidCanvas: NSView {
 
     func apply(_ tweaks: TweakValues, diameter: CGFloat) {
         hole.scene.tweaks = tweaks
-        hole.scene.baseShadow = VoidScene.shadowRadius(diameter: diameter)
+        hole.scene.unit = VoidScene.unit(diameter: diameter)
+        model.holeRadius = CGFloat(hole.scene.holeRadius)
     }
 
     /// Only the open void bends the screen; the small progress ring doesn't need to.
@@ -87,7 +88,7 @@ final class VoidCanvas: NSView {
     }
 
     /// A little past the edge of the bending, so whatever is let go where the screen looks bent falls in.
-    private var reach: Float { hole.scene.baseShadow * VoidScene.extent(hole.scene.tweaks) * 1.36 }
+    private var reach: Float { hole.scene.unit * VoidScene.extent(hole.scene.tweaks) * 1.36 }
 
     /// Close enough for the void to take hold of what is let go.
     var isPointerInReach: Bool { length(pointer) < reach }
@@ -102,7 +103,7 @@ final class VoidCanvas: NSView {
             if isHolding, let dragged { hole.scene.held = item(dragged) }
             isOver = isPointerInReach // further out, a drop belongs to whatever is underneath
         case .working: isOver = length(pointer - hole.scene.offset) < hole.scene.tweaks["progressSize"] * 1.4
-        case .placing: isOver = grab != nil || length(pointer) < hole.scene.baseShadow * hole.scene.tweaks["bendRadius"] * 1.07
+        case .placing: isOver = grab != nil || length(pointer) < max(hole.scene.unit * hole.scene.tweaks["bendRadius"] * 1.07, hole.scene.holeRadius)
         default: return
         }
         if model.isPointerOver != isOver { model.isPointerOver = isOver }

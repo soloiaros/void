@@ -51,6 +51,7 @@ extension Tweak {
     public static let groups = [
         TweakGroup(name: "Void", tweaks: [
             .number("size", "Size", 0.956, 0.5...2),
+            .number("hole", "Hole size", 3.6, 0.5...5),
             .number("speed", "Animation speed", 1, 0...4),
             .number("wander", "Drift", 0.16, 0...0.6),
             .number("openForce", "Opening force", 150, 40...400),

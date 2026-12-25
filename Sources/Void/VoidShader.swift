@@ -1,6 +1,7 @@
 /// The void: a black hole in front of the real screen.
 ///
-/// Three things make up the hole, all in units of the shadow's radius:
+/// Three things make up the void. Lengths are in units that grow and shrink with it; the hole itself is `rim` of them wide,
+/// so it can take up more or less of the void while the bending stays where it is:
 /// - the screen behind, bent by a point-mass lens: lines bow around the hole, and a flipped second copy folds up inside the Einstein ring;
 /// - a tilted disk of hot gas, found by tracing each light ray along its curved path, so the far side of the disk shows above the hole;
 /// - the photon ring around the shadow, which doubles as the progress ring.
@@ -13,11 +14,12 @@ using namespace metal;
 
 struct Uniforms {
     float4 screen;    // where the view sits on the display: xy origin, zw size, both as fractions of the display
-    float4 item;      // what is dragged or was let go: xy centre, zw half size, in shadow radii
+    float4 item;      // what is dragged or was let go: xy centre, zw half size, in units
     float2 view;      // view size in pixels
     float2 hole;      // centre of the hole in pixels, y down
     float2 mouth;     // which way the hole opens up, and how far
-    float shadow;     // radius of the shadow in pixels
+    float shadow;     // one unit in pixels
+    float rim;        // radius of the hole in units
     float time;
     float lens;       // how strongly the screen bends, 0 to 1
     float hasScreen;  // 1 when there is a picture of the screen
@@ -26,12 +28,19 @@ struct Uniforms {
     float heat;       // extra light while something is near
     float progress;   // -2 plain ring, -1 searching, 0 to 1 filled that far
     float itemShown;
-    float itemPull;   // everything that was this close to the hole has gone down it, in shadow radii
+    float itemPull;   // everything that was this close to the hole has gone down it, in units
     float itemTwist;  // how far the part at the hole has been turned, in radians
 };
 
-// `t.bendRadius` is the Einstein ring in shadow radii, and `t.bendReach` how many of those until nothing bends.
-constant float GLOW = 4.13;       // how far out the gas can be seen, in shadow radii
+// `t.bendRadius` is the Einstein ring in units, and `t.bendReach` how many of those until nothing bends.
+
+// How far out the gas can be seen around a hole of radius 1. Light bends, so it looks a little wider than it is.
+static float gasEdge(constant Tweaks &t) { return 1.02 * t.gasOuter / (2.598 * sqrt(1.0 - 1.0 / t.gasOuter)); }
+
+// Where the void ends. A larger hole takes room from what is around it, and only the last bit is added.
+static float voidEdge(constant Uniforms &u, constant Tweaks &t) {
+    return max(max(t.bendRadius * t.bendReach, gasEdge(t)), u.rim + 0.3);
+}
 
 vertex float4 voidVertex(uint id [[vertex_id]]) {
     return float4(float2((id << 1) & 2, id & 2) * 2.0 - 1.0, 0.0, 1.0);
@@ -40,9 +49,10 @@ vertex float4 voidVertex(uint id [[vertex_id]]) {
 // ---- The lens ----
 
 // Where the light seen at `d` really came from.
-static float2 unbent(float2 d, float strength, constant Tweaks &t) {
+static float2 unbent(float2 d, float strength, constant Uniforms &u, constant Tweaks &t) {
     float rr = max(dot(d, d), 0.04);
-    float fade = 1.0 - smoothstep(t.bendRadius, t.bendRadius * t.bendReach, sqrt(rr));
+    float from = max(t.bendRadius, u.rim); // at full strength right up to the hole, however large it is
+    float fade = 1.0 - smoothstep(from, max(t.bendRadius * t.bendReach, from + 0.3), sqrt(rr));
     return d * (1.0 - strength * t.bendRadius * t.bendRadius * fade / rr);
 }
 
@@ -50,11 +60,11 @@ static float4 behind(texture2d<float> screen, float2 d, float strength, constant
     constexpr sampler fine(filter::linear, mip_filter::linear, address::mirrored_repeat, max_anisotropy(12));
     if (u.hasScreen < 0.5) { return float4(0.0); }
     // The bend squeezes a wide area into a few pixels near the ring, so say how wide each sample has to be.
-    float2 at = unbent(d, strength, t);
+    float2 at = unbent(d, strength, u, t);
     float step = 1.0 / u.shadow;
     float2 scale = u.shadow / u.view * u.screen.zw;
-    float2 across = (unbent(d + float2(step, 0.0), strength, t) - at) * scale;
-    float2 down = (unbent(d + float2(0.0, step), strength, t) - at) * scale;
+    float2 across = (unbent(d + float2(step, 0.0), strength, u, t) - at) * scale;
+    float2 down = (unbent(d + float2(0.0, step), strength, u, t) - at) * scale;
     float2 uv = u.screen.xy + (u.hole / u.view) * u.screen.zw + at * scale;
     return float4(screen.sample(fine, uv, gradient2d(across, down)).rgb, 1.0);
 }
@@ -84,11 +94,11 @@ static float4 dragged(texture2d<float> picture, float2 d, float r, constant Unif
     float cover = inside.x * inside.y;
     if (cover <= 0.0) { return float4(0.0); }
     float4 color = picture.sample(fine, at * 0.5 + 0.5, gradient2d(across * 0.5, down * 0.5)) * cover;
-    // It glows as it crosses the ring, and goes dark as it passes the edge of the shadow.
+    // It glows as it crosses the ring, and goes dark on its way down.
     float gone = 1.0 - length(d) / max(length(at * u.item.zw + u.item.xy), 0.02);
-    float rim = (r - t.ringRadius) / 0.42;
-    color.rgb += color.a * float3(t.ringColor) * 0.55 * exp(-rim * rim) * saturate(gone * 2.0);
-    return min(color, color.a) * smoothstep(0.25, 1.05, r) * u.itemShown;
+    float off = (r - u.rim) / 0.42;
+    color.rgb += color.a * float3(t.ringColor) * 0.55 * exp(-off * off) * saturate(gone * 2.0);
+    return min(color, color.a) * smoothstep(u.rim * 0.5 - 0.25, u.rim * 1.02, r) * u.itemShown;
 }
 
 // ---- The gas ----
@@ -124,7 +134,7 @@ static float streaks(float angle, float radius, float time, constant Tweaks &t) 
 // Follows one ray of light past the hole and gathers what the disk adds. Lengths are in horizon radii.
 // Returns the light, and in w how much of what lies behind still gets through.
 static float4 disk(float2 d, float time, constant Tweaks &t) {
-    if (dot(d, d) > GLOW * GLOW) { return float4(0.0, 0.0, 0.0, 1.0); }
+    if (dot(d, d) > gasEdge(t) * gasEdge(t)) { return float4(0.0, 0.0, 0.0, 1.0); }
     float roll = t.gasRoll * M_PI_F / 180.0, tilt = t.gasTilt * M_PI_F / 180.0;
     float3 normal = float3(-sin(roll) * sin(tilt), cos(roll) * sin(tilt), cos(tilt));
     float3 along = float3(cos(roll), sin(roll), 0.0);
@@ -199,17 +209,21 @@ fragment float4 voidFragment(float4 position [[position]], constant Uniforms &u 
     if (wide > 0.001) {
         // The hole opens up on the side of whatever comes near, like a mouth.
         float2 way = u.mouth / wide;
-        float ahead = dot(flat, way);
-        d -= way * 0.5 * (ahead + sqrt(ahead * ahead + 0.25)) * wide / (1.0 + wide) * exp(-dot(flat, flat) / 9.0);
+        float2 near = flat / u.rim;
+        float ahead = dot(near, way);
+        d -= u.rim * way * 0.5 * (ahead + sqrt(ahead * ahead + 0.25)) * wide / (1.0 + wide) * exp(-dot(near, near) / 9.0);
     }
     float r = length(d);
-    float edge = t.bendRadius * t.bendReach;
-    if (r > max(edge, GLOW) && u.itemShown <= 0.0) { return float4(0.0); }
+    float end = voidEdge(u, t);
+    if (r > end * 1.3 && u.itemShown <= 0.0) { return float4(0.0); }
+    float edge = max(t.bendRadius * t.bendReach, u.rim + 0.3);
 
     // What is behind. Red bends a little less than blue, as through glass.
     float lens = u.lens * t.bends * t.bendStrength;
-    float4 base = behind(screen, d, lens, u, t);
-    if (lens > 0.01) {
+    float beyond = r - u.rim, pixel = 1.0 / u.shadow;
+    float shadow = 1.0 - smoothstep(-pixel, pixel, beyond);
+    float4 base = shadow < 1.0 ? behind(screen, d, lens, u, t) : float4(0.0);
+    if (lens > 0.01 && shadow < 1.0) {
         float4 less = behind(screen, d, lens * (1.0 - t.fringe), u, t);
         float4 more = behind(screen, d, lens * (1.0 + t.fringe), u, t);
         base = float4(less.r, base.g, more.b, base.a);
@@ -218,31 +232,34 @@ fragment float4 voidFragment(float4 position [[position]], constant Uniforms &u 
     base *= 1.0 - smoothstep(edge * 0.985, edge, r) * u.hasScreen;
 
     // Light has a harder time getting out the closer it passes. This is what makes the hole read on a white page.
-    float open = mix(t.nearLight, 1.0, smoothstep(0.95, t.bendRadius, r));
-    float pixel = 1.0 / u.shadow;
-    float shadow = 1.0 - smoothstep(1.0 - pixel, 1.0 + pixel, r);
-    open = mix(mix(0.0, 1.0, smoothstep(1.0, 1.75, r)), open, u.gas); // just a tight dark rim around the small progress ring
+    float open = mix(t.nearLight, 1.0, smoothstep(-0.05, min(t.bendRadius - 1.0, edge - u.rim), beyond));
+    open = mix(smoothstep(0.0, 0.75, beyond), open, u.gas); // just a tight dark rim around the small progress ring
     float keep = open * (1.0 - shadow);
     float3 color = base.rgb * keep;
     float alpha = 1.0 - (1.0 - base.a) * keep;
 
     float4 gas = float4(0.0, 0.0, 0.0, 1.0);
     if (u.gas > 0.01 && t.gasShown > 0.5) {
-        gas = disk(d, u.time, t);
+        // The gas is traced around a hole of radius 1 and wrapped around this one, squeezed if it would reach past the end of the void.
+        float squeeze = max((gasEdge(t) - 1.0) / (end - u.rim), 1.0);
+        float2 way = d / max(r, 0.001);
+        gas = disk(way * (beyond < 0.0 ? r / u.rim : 1.0 + beyond * squeeze), u.time, t);
         gas.rgb *= t.gasBrightness * u.gas * (1.0 + 0.8 * u.flash + 0.9 * u.heat);
         gas.w = mix(1.0, gas.w, min(u.gas, 1.0));
     }
     color *= gas.w;
     alpha = 1.0 - (1.0 - alpha) * gas.w;
 
-    float off = (r - t.ringRadius) / t.ringWidth;
+    // The ring keeps its distance from the hole. As the progress ring it is never too thin to read.
+    float around = 1.0 + beyond;
+    float off = (around - t.ringRadius) / (u.progress < -1.5 ? t.ringWidth : max(t.ringWidth, 0.09));
     off *= off;
     float share = ringShare(d, u, t);
     float3 light = gas.rgb + float3(t.ringColor) * exp(-off * off) * t.ringBrightness * share * (1.0 + 0.6 * u.flash + 0.5 * u.heat);
     // Haze close in, and a flare when something goes down.
     float side = 0.5 - 0.5 * dot(d / max(r, 0.01), float2(0.914, -0.407)); // 1 on the side coming towards us
-    float haze = (t.haze + t.hazeSide * side * side) * u.gas * (1.0 - smoothstep(1.15, 2.6, r))
-        + (t.halo * u.gas * (1.0 + 2.0 * u.heat) + t.flash * u.flash) * exp(-abs(r - t.ringRadius) / (0.22 + 0.3 * u.flash));
+    float haze = (t.haze + t.hazeSide * side * side) * u.gas * (1.0 - smoothstep(1.15, 2.6, around))
+        + (t.halo * u.gas * (1.0 + 2.0 * u.heat) + t.flash * u.flash) * exp(-abs(around - t.ringRadius) / (0.22 + 0.3 * u.flash));
     light += float3(t.hazeColor) * haze * (1.0 - shadow);
 
     // Light adds up like exposure on film: strong light goes white instead of clipping.

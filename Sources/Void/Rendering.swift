@@ -25,7 +25,8 @@ enum Rendering {
         var uniforms = VoidScene.Uniforms()
         uniforms.view = SIMD2(repeating: 824)
         uniforms.hole = uniforms.view / 2
-        uniforms.shadow = 96
+        uniforms.shadow = 412 * 0.94 / VoidScene.extent(TweakValues())
+        uniforms.rim = TweakValues()["hole"]
         uniforms.time = 47
         uniforms.lens = 1
         uniforms.hasScreen = 1
@@ -86,6 +87,7 @@ enum Rendering {
         uniforms.view = SIMD2(Float(screen.width), Float(screen.height))
         uniforms.hole = SIMD2(x, y)
         uniforms.shadow = shadow
+        uniforms.rim = tweaks["hole"]
         uniforms.time = time
         uniforms.lens = 1
         uniforms.hasScreen = 1
