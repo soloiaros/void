@@ -318,6 +318,26 @@ func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1
         first.cancelAll()
     }
 
+    @Test func oneUnreadableEntryDoesNotLoseTheHistory() async throws {
+        let site = try await TestSite()
+        site["/p.png"] = .init(type: "image/png", body: picture(50, 50))
+        let first = manager()
+        let id = first.add(DropPayload(images: [OfferedImage(url: site.base.appending(path: "p.png"))]))
+        try await settle(first)
+        let file = root.appendingPathComponent("support/history.json")
+        var entries = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        var strange = entries[0]
+        strange["id"] = UUID().uuidString
+        strange["status"] = "from a later version"
+        entries.insert(strange, at: 0)
+        try JSONSerialization.data(withJSONObject: entries).write(to: file)
+        #expect(manager().records.map(\.id) == [id])
+
+        try Data("not a history".utf8).write(to: file)
+        #expect(manager().records.isEmpty)
+        #expect(try String(contentsOf: root.appendingPathComponent("support/history.unreadable.json"), encoding: .utf8) == "not a history")
+    }
+
     @Test func protectedMediaOffersNoRetry() {
         var record = DownloadRecord(payload: DropPayload(link: URL(string: "https://a.example")))
         record.status = .failed

@@ -223,10 +223,24 @@ public final class DownloadManager: ObservableObject {
         }
     }
 
+    /// One entry that can't be read, from another version of Void say, must not take the rest with it.
+    private struct Entry: Decodable {
+        let record: DownloadRecord?
+        init(from decoder: Decoder) { record = try? DownloadRecord(from: decoder) }
+    }
+
     private func load() {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let data = try? Data(contentsOf: historyFile), var saved = try? decoder.decode([DownloadRecord].self, from: data) else { return }
+        guard let data = try? Data(contentsOf: historyFile) else { return }
+        guard let entries = try? decoder.decode([Entry].self, from: data) else {
+            // Set aside, so the next save doesn't write over it.
+            let aside = historyFile.deletingPathExtension().appendingPathExtension("unreadable.json")
+            try? FileManager.default.removeItem(at: aside)
+            try? FileManager.default.moveItem(at: historyFile, to: aside)
+            return
+        }
+        var saved = entries.compactMap(\.record)
         for index in saved.indices where saved[index].status.isActive {
             saved[index].status = .failed
             saved[index].failureKind = .interrupted
