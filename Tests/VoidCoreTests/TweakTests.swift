@@ -13,7 +13,7 @@ import Testing
 
     @Test func valuesStartAtTheDefaultsAndStayInRange() throws {
         var values = TweakValues()
-        #expect(values["ringRadius"] == 1.115)
+        #expect(values["ringRadius"] == 1.103)
         let ring = try #require(Tweak.all.first { $0.key == "ringRadius" })
         values[ring] = [99]
         #expect(values["ringRadius"] == 1.6)
@@ -84,7 +84,7 @@ import Testing
         let values = try TweakValues(json: Data(#"{"speed": 99, "bends": false, "gone": 3, "ringColor": "red"}"#.utf8))
         #expect(values["speed"] == 4)
         #expect(values["bends"] == 0)
-        #expect(values["ringRadius"] == 1.115)
+        #expect(values["ringRadius"] == 1.103)
         #expect(throws: (any Error).self) { try TweakValues(json: Data("not json".utf8)) }
     }
 }
