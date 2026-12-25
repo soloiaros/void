@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     private let popover = NSPopover()
     private var statusItem: NSStatusItem!
     private var outsideClicks: Any?
-    private var resizes: AnyCancellable?
+    private var changes: AnyCancellable?
     private var windows: [String: NSWindow] = [:]
     private var watches: Set<AnyCancellable> = []
 
@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             launchesAtLogin: { SMAppService.mainApp.status == .enabled },
             bendsScreen: { ScreenBehind.isAllowed },
             allowBending: { [weak self] in self?.allowBending() },
-            room: { [weak self] in ((self?.statusItem.button?.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800) - 24 })))
+            room: { [weak self] in ((self?.statusItem.button?.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800) - 40 })))
         dropdown.sizingOptions = .preferredContentSize
         popover.contentViewController = dropdown
 
@@ -96,7 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             window.makeKey()
             theVoid.dropdown = window.frame
             // It grows when a section is opened, and may then reach the void.
-            resizes = NotificationCenter.default.publisher(for: NSWindow.didResizeNotification, object: window)
+            let center = NotificationCenter.default
+            changes = center.publisher(for: NSWindow.didResizeNotification, object: window)
+                .merge(with: center.publisher(for: NSWindow.didMoveNotification, object: window))
                 .sink { [weak self] _ in self?.theVoid.dropdown = window.frame }
         }
         theVoid.beginPlacing(on: anchor.window?.screen)
@@ -130,7 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
         corner.orderOut(nil)
-        resizes = nil
+        changes = nil
         theVoid.dropdown = nil
         if NSColorPanel.sharedColorPanelExists { NSColorPanel.shared.close() }
         theVoid.endPlacing()
