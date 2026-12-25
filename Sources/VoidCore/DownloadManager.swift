@@ -23,6 +23,7 @@ public final class DownloadManager: ObservableObject {
     /// Posts already read, for the other items of the same drop.
     private var posts: [UUID: ThreadsPost] = [:]
     private var running: [UUID: Task<Void, Never>] = [:]
+    private var isClosing = false
 
     public convenience init(supportFolder: URL = Profile.supportFolder, folder: @escaping () -> URL) {
         self.init(supportFolder: supportFolder, web: Web(), folder: folder)
@@ -123,6 +124,15 @@ public final class DownloadManager: ObservableObject {
 
     public func cancelAll() { records.filter { $0.status.isActive }.forEach { cancel($0.id) } }
 
+    /// Stops everything because Void is quitting, and returns once the half-finished files are cleared away.
+    /// The entries stay unfinished in the history file, so the next launch says why and offers Retry.
+    public func close() async {
+        isClosing = true
+        let tasks = Array(running.values)
+        tasks.forEach { $0.cancel() }
+        for task in tasks { await task.value }
+    }
+
     public func retry(_ id: UUID) {
         guard let record = record(id), record.canRetry else { return }
         update(id) {
@@ -153,7 +163,7 @@ public final class DownloadManager: ObservableObject {
     // MARK: Running
 
     private func startNext() {
-        while running.count < Self.maxRunning, !waiting.isEmpty {
+        while !isClosing, running.count < Self.maxRunning, !waiting.isEmpty {
             let id = waiting.removeFirst()
             guard let record = record(id) else { continue }
             update(id) { $0.status = .downloading }
@@ -190,6 +200,7 @@ public final class DownloadManager: ObservableObject {
                 $0.height = output.height
                 $0.isOriginal = output.isOriginal
             }
+        case .failure where isClosing: return
         case .failure(let error) where error is CancellationError || (error as? URLError)?.code == .cancelled:
             finish(id) { $0.status = .cancelled }
         case .failure(let error):

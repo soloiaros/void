@@ -73,7 +73,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         return false
     }
 
-    func applicationWillTerminate(_ notification: Notification) { downloads.cancelAll() }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard downloads.activeCount > 0 else { return .terminateNow }
+        var hasReplied = false
+        func reply() {
+            guard !hasReplied else { return }
+            hasReplied = true
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        Task { await downloads.close(); reply() }
+        // A helper that won't stop must not keep Void open.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { reply() }
+        return .terminateLater
+    }
 
     private func refresh() {
         statusItem.button?.image = StatusIcon.image(progress: downloads.overallProgress)

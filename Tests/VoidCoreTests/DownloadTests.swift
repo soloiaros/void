@@ -318,6 +318,21 @@ func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1
         first.cancelAll()
     }
 
+    @Test func quittingStopsEverythingAndOffersRetry() async throws {
+        let site = try await TestSite()
+        for number in 1...4 { site["/\(number).png"] = .init(type: "image/png", body: picture(50, 50), delay: 5) }
+        let first = manager()
+        let ids = (1...4).map { first.add(DropPayload(images: [OfferedImage(url: site.base.appending(path: "\($0).png"))])) }
+        try await Task.sleep(for: .milliseconds(200))
+        let start = Date()
+        await first.close()
+        #expect(Date().timeIntervalSince(start) < 2, "quitting doesn't wait for the downloads")
+        #expect(site.hits["/4.png"] == nil, "nothing new starts while quitting")
+        #expect(files.isEmpty)
+        let second = manager()
+        #expect(ids.allSatisfy { second.record($0)?.failureKind == .interrupted && second.record($0)?.canRetry == true })
+    }
+
     @Test func oneUnreadableEntryDoesNotLoseTheHistory() async throws {
         let site = try await TestSite()
         site["/p.png"] = .init(type: "image/png", body: picture(50, 50))
