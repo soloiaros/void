@@ -158,13 +158,14 @@ static float4 disk(float2 d, float time, constant Tweaks &t) {
         v += 0.5 * dt * pull * next / (nn * nn * sqrt(nn));
         float now = dot(next, normal);
         if (side * now < 0.0) {
-            // Light that has circled more than this is lost in the ring, and would only sparkle.
-            if (++crossings > (dot(d, d) < 1.16 ? 1 : 2)) { break; }
+            if (++crossings > 2) { break; }
             float3 hit = mix(x, next, side / (side - now));
             float radius = length(hit);
             float thick = t.gasInner + 1.2; // full strength from here, thinning out towards the outer edge
             float body = smoothstep(t.gasInner, thick, radius) * (1.0 - smoothstep(thick - 0.1, max(t.gasOuter, thick), radius))
                 * min(pow((thick + 0.2) / radius, 1.7), 1.2);
+            // Light that has circled the hole once fades out underneath the ring. Any closer it would only sparkle.
+            if (crossings == 2) { body *= smoothstep(1.2, 1.32, dot(d, d)); }
             if (body > 0.001) {
                 float angle = atan2(dot(hit, across), dot(hit, along));
                 float texture = streaks(angle, radius, time, t);
