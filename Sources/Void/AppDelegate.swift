@@ -45,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         popover.contentViewController = dropdown
 
         drags.onBegin = { [weak self] screen, app in self?.theVoid.dragBegan(on: screen, from: app) }
+        drags.onScreen = { [weak self] screen in self?.theVoid.dragMoved(to: screen) }
         drags.onEnd = { [weak self] in self?.theVoid.dragEnded() }
         theVoid.firstAddress = { [drags] in drags.firstAddress }
         drags.start()

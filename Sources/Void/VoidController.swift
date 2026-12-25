@@ -50,6 +50,14 @@ final class VoidController {
         show(.inviting)
     }
 
+    /// Opens again on the display the drag has gone over to.
+    func dragMoved(to screen: NSScreen) {
+        guard isInviting else { return }
+        self.screen = screen
+        canvas.rest()
+        show(.inviting)
+    }
+
     func dragEnded() {
         guard isInviting else { return }
         VoidLog.drag("let go, in reach: \(canvas.isPointerInReach)")

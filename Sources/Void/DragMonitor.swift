@@ -7,6 +7,8 @@ import VoidCore
 @MainActor
 final class DragMonitor {
     var onBegin: ((NSScreen, NSRunningApplication?) -> Void)?
+    /// The drag went over to another display.
+    var onScreen: ((NSScreen) -> Void)?
     var onEnd: (() -> Void)?
 
     /// The first address this drag put on the pasteboard. See `DropReader.replacedLink`.
@@ -20,6 +22,7 @@ final class DragMonitor {
     private var pressedAt = NSPoint.zero
     private var lastCheck = 0.0
     private var isDragging = false
+    private var screen: NSScreen? // the one the drag is on
     private var watchdog: Timer?
     private var browsers = installedBrowsers() // looked up ahead of time, as it takes long enough to notice
 
@@ -54,16 +57,31 @@ final class DragMonitor {
         guard firstLook.isSettled, let types = pasteboard.types, !types.isEmpty else { return }
         countBefore = count
         let app = Self.app(at: pressedAt) ?? NSWorkspace.shared.frontmostApplication
-        guard isBrowser(app), DropReader.looksLikeMedia(types) else { return }
+        guard isBrowser(app) else { return }
+        guard DropReader.looksLikeMedia(types) else {
+            VoidLog.drag("left alone, it holds \(types.map(\.rawValue).joined(separator: ", "))")
+            return
+        }
 
         isDragging = true
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main else { return }
+        guard let screen = Self.screenUnderMouse else { return }
+        self.screen = screen
         onBegin?(screen, app)
         // Some apps swallow the mouse-up that ends a drag, so the button state is checked as well.
         watchdog = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { if NSEvent.pressedMouseButtons & 1 == 0 { self?.ended() } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if NSEvent.pressedMouseButtons & 1 == 0 { self.ended() } else if let now = Self.screenUnderMouse, now != self.screen {
+                    self.screen = now
+                    self.onScreen?(now)
+                }
+            }
         }
+    }
+
+    private static var screenUnderMouse: NSScreen? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
     }
 
     private func ended() {
