@@ -338,7 +338,7 @@ struct DownloadJob: Sendable {
         let page = payload.page ?? found.page ?? payload.sourceURL
         let site = page.map(FileNaming.siteName) ?? "web"
         let title = [payload.isPhoto ? payload.pageTitle : nil, found.title, payload.pageTitle, payload.altText,
-                     mediaURL?.deletingPathExtension().lastPathComponent].compactMap { $0 }.first { !FileNaming.clean($0).isEmpty }
+                     mediaURL.map(FileNaming.title)].compactMap { $0 }.first { !FileNaming.clean($0).isEmpty }
             ?? details.type.rawValue
 
         try Task.checkCancellation()

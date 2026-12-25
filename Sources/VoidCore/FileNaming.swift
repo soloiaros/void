@@ -11,7 +11,21 @@ public enum FileNaming {
         labels.removeLast()
         let secondLevel: Set<String> = ["co", "com", "org", "net", "gov", "ac", "edu", "ne", "or"]
         if labels.count > 1, let last = labels.last, secondLevel.contains(last) { labels.removeLast() }
-        return labels.last ?? host
+        let name = labels.last ?? host
+        return pictureHosts[name] ?? name
+    }
+
+    /// Sites that keep their pictures at an address of another name. It is all there is to go by when a photo comes without its page.
+    private static let pictureHosts = [
+        "twimg": "x", "pinimg": "pinterest", "cdninstagram": "instagram", "fbcdn": "facebook", "redd": "reddit", "ytimg": "youtube",
+        "substackcdn": "substack", "wixstatic": "wix", "media-amazon": "amazon", "ssl-images-amazon": "amazon", "bsky": "bluesky",
+    ]
+
+    /// The file's own name, for a picture that comes without a title. Some addresses end in the whole address of another one.
+    static func title(of file: URL) -> String {
+        var name = file.lastPathComponent
+        if name.hasPrefix("http"), let inner = URL(string: name)?.lastPathComponent, inner.count > 1 { name = inner }
+        return (name as NSString).deletingPathExtension
     }
 
     /// "<site> - <page title> - <date>", e.g. "pinterest - Sunset Beach - 2026-12-24"

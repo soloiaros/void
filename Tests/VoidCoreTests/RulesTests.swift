@@ -21,6 +21,14 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         #expect(FileNaming.siteName(url("https://news.bbc.co.uk/x")) == "bbc")
         #expect(FileNaming.siteName(url("https://youtu.be/abc")) == "youtube")
         #expect(FileNaming.siteName(url("http://127.0.0.1:8000/")) == "127.0.0.1")
+        #expect(FileNaming.siteName(url("https://pbs.twimg.com/media/a.jpg")) == "x")
+        #expect(FileNaming.siteName(url("https://i.redd.it/a.jpg")) == "reddit")
+    }
+
+    @Test func picturesWithoutATitleKeepTheirFileName() {
+        #expect(FileNaming.title(of: url("https://a.example/pics/sunset.beach.jpg?w=2")) == "sunset.beach")
+        #expect(FileNaming.title(of: url("https://substackcdn.com/image/fetch/https%3A%2F%2Fa.example%2Fimages%2Fd9e4_848x544.jpeg")) == "d9e4_848x544")
+        #expect(FileNaming.title(of: url("https://a.example/http-basics.png")) == "http-basics")
     }
 
     @Test func takenNamesGetANumber() throws {
