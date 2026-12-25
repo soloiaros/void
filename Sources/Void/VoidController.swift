@@ -35,8 +35,16 @@ final class VoidController {
         canvas.controller = self
         canvas.prepare()
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.canvas.prepare() }
+            MainActor.assumeIsolated { self?.displaysChanged() }
         }
+    }
+
+    /// A display was unplugged, rearranged or resized. A void that is showing moves to where it belongs now, so it can't be left off screen.
+    private func displaysChanged() {
+        canvas.prepare()
+        guard model.mode != .hidden else { return }
+        panel.setFrame(frame, display: true)
+        canvas.look(on: current)
     }
 
     // MARK: Drags from a browser
@@ -301,7 +309,8 @@ final class VoidController {
 
     // The remembered display may be gone; the anchor is relative, so any display works.
     private var current: NSScreen? {
-        screen.flatMap { NSScreen.screens.contains($0) ? $0 : nil } ?? NSScreen.main ?? NSScreen.screens.first
+        // Looked up afresh: an NSScreen kept from before keeps its old size too.
+        screen.flatMap { old in NSScreen.screens.first { $0.number == old.number } } ?? NSScreen.main ?? NSScreen.screens.first
     }
 
     private var diameter: CGFloat { settings.size.diameter * CGFloat(tweaks.values["size"]) }
@@ -332,6 +341,10 @@ final class VoidController {
         let dy = max(area.minY + 8 - label.minY, 0) + min(area.maxY - 8 - label.maxY, 0)
         return CGSize(width: dx, height: -dy)
     }
+}
+
+private extension NSScreen {
+    var number: NSNumber? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber }
 }
 
 extension VoidSize {
