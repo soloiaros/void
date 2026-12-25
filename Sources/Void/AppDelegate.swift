@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
         drags.onBegin = { [weak self] screen, app in self?.theVoid.dragBegan(on: screen, from: app) }
         drags.onScreen = { [weak self] screen in self?.theVoid.dragMoved(to: screen) }
-        drags.onEnd = { [weak self] in self?.theVoid.dragEnded() }
+        drags.onEnd = { [weak self] place in self?.theVoid.dragEnded(at: place) }
         theVoid.firstAddress = { [drags] in drags.firstAddress }
         drags.start()
 

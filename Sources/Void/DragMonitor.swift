@@ -9,7 +9,8 @@ final class DragMonitor {
     var onBegin: ((NSScreen, NSRunningApplication?) -> Void)?
     /// The drag went over to another display.
     var onScreen: ((NSScreen) -> Void)?
-    var onEnd: (() -> Void)?
+    /// Where it was let go. The pointer has often moved on by the time that is known.
+    var onEnd: ((NSPoint) -> Void)?
 
     /// The first address this drag put on the pasteboard. See `DropReader.replacedLink`.
     var firstAddress: String? { firstLook.address }
@@ -36,7 +37,7 @@ final class DragMonitor {
             firstLook.forget()
         }
         watch(.leftMouseDragged) { [weak self] event in self?.moved(event) }
-        watch(.leftMouseUp) { [weak self] _ in self?.ended() }
+        watch(.leftMouseUp) { [weak self] event in self?.ended(at: event.locationInWindow) } // of no window, so on the screen
     }
 
     private func watch(_ mask: NSEvent.EventTypeMask, _ handler: @escaping @MainActor (NSEvent) -> Void) {
@@ -84,13 +85,13 @@ final class DragMonitor {
         return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
     }
 
-    private func ended() {
+    private func ended(at place: NSPoint = NSEvent.mouseLocation) {
         firstLook.stop()
         guard isDragging else { return }
         isDragging = false
         watchdog?.invalidate()
         watchdog = nil
-        onEnd?()
+        onEnd?(place)
     }
 
     /// The app whose window the drag started in. That window doesn't have to be the active one.

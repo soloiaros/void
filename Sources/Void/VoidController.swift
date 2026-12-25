@@ -70,18 +70,18 @@ final class VoidController {
         canvas.leaveOutWhatIsDragged()
     }
 
-    func dragEnded() {
+    func dragEnded(at place: NSPoint) {
         guard isInviting else { return }
-        VoidLog.drag("let go, in reach: \(canvas.isPointerInReach)")
-        isLetGoInReach = canvas.isPointerInReach
+        isLetGoInReach = canvas.isInReach(place)
+        VoidLog.drag("let go, in reach: \(isLetGoInReach)")
         after(0.3) { [weak self] in self?.dropSessionEnded() }
     }
 
     /// The drag is over for good. If it ended in a drop, `accept` has already moved things on.
-    func dropSessionEnded() {
+    func dropSessionEnded(at place: NSPoint = NSEvent.mouseLocation) {
         guard isInviting else { return }
         // With the button up over the void it was a drop, whether or not the browser said so. One that is cancelled still has it down.
-        if isLetGoInReach || (canvas.isPointerInReach && NSEvent.pressedMouseButtons & 1 == 0) { return pickUp() }
+        if isLetGoInReach || (canvas.isInReach(place) && NSEvent.pressedMouseButtons & 1 == 0) { return pickUp() }
         isInviting = false
         early.forget()
         settleDown()

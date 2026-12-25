@@ -21,6 +21,7 @@ final class VoidCanvas: NSView {
     private var grab: NSPoint?
     private var dragged: Dragged?   // known once the drag has come over this view
     private var original: [NSDraggingImageComponent] = []
+    private var isNear = false      // the drag has come in reach and not left again
     private var isHolding = false   // the void draws it, and the system's own picture of it is hidden
     var isMoving: Bool { grab != nil }
 
@@ -84,9 +85,10 @@ final class VoidCanvas: NSView {
     // MARK: Following the pointer
 
     /// From the middle of the view, in points with y down.
-    private var pointer: SIMD2<Float> {
+    private var pointer: SIMD2<Float> { offset(of: NSEvent.mouseLocation) }
+
+    private func offset(of mouse: NSPoint) -> SIMD2<Float> {
         guard let frame = window?.frame else { return SIMD2(repeating: .infinity) }
-        let mouse = NSEvent.mouseLocation
         return SIMD2(Float(mouse.x - frame.midX), Float(frame.midY - mouse.y))
     }
 
@@ -94,7 +96,8 @@ final class VoidCanvas: NSView {
     private var reach: Float { hole.scene.unit * VoidScene.extent(hole.scene.tweaks) * 1.36 }
 
     /// Close enough for the void to take hold of what is let go.
-    var isPointerInReach: Bool { length(pointer) < reach }
+    func isInReach(_ place: NSPoint) -> Bool { length(offset(of: place)) < reach }
+    private var isPointerInReach: Bool { length(pointer) < reach }
 
     private func length(_ v: SIMD2<Float>) -> Float { (v * v).sum().squareRoot() }
 
@@ -122,11 +125,13 @@ final class VoidCanvas: NSView {
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard isPointerInReach else {
+            wentAway()
             letGo(sender)
             return []
         }
         if dragged == nil {
             dragged = look(at: sender)
+            isNear = true
             VoidLog.drag("came in reach, allows \(sender.draggingSourceOperationMask.rawValue)")
             controller?.cameInReach(sender.draggingPasteboard)
         }
@@ -143,12 +148,22 @@ final class VoidCanvas: NSView {
         return [.copy, .link, .generic].first { allowed.contains($0) } ?? .copy
     }
 
-    override func draggingExited(_ sender: NSDraggingInfo?) { letGo(sender) }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        wentAway()
+        letGo(sender)
+    }
+
+    private func wentAway() {
+        guard isNear else { return }
+        isNear = false
+        VoidLog.drag("went out of reach")
+    }
 
     override func draggingEnded(_ sender: NSDraggingInfo) {
         letGo(nil)
         dragged = nil
-        controller?.dropSessionEnded()
+        isNear = false
+        controller?.dropSessionEnded(at: window?.convertPoint(toScreen: sender.draggingLocation) ?? NSEvent.mouseLocation)
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { controller?.accept(sender) ?? false }
