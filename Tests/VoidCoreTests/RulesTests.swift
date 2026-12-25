@@ -121,7 +121,7 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         #expect(picture("https://www.google.co.uk/imgres?imgurl=https%3A%2F%2Fa.example%2F1.jpg&w=10") == "https://a.example/1.jpg")
         #expect(picture("https://www.bing.com/images/search?view=detailV2&mediaurl=https%3a%2f%2fa.example%2f1.jpg&expw=1200") == "https://a.example/1.jpg")
         #expect(SearchResult(url("https://www.bing.com/images/search?mediaurl=https%3a%2f%2fa.example%2f1.jpg&expw=1200"))?.picture.declaredWidth == 1200)
-        #expect(picture("https://yandex.com/images/search?img_url=https%3A%2F%2Fa.example%2F1.jpg") == "https://a.example/1.jpg")
+        #expect(picture("https://yandex.com.tr/gorsel/search?pos=0&img_url=https%3A%2F%2Fa.example%2F1.jpg") == "https://a.example/1.jpg")
         #expect(picture("https://www.google.com/search?q=dunes") == nil)
         #expect(picture("https://notgoogle.example/imgres?imgurl=https%3A%2F%2Fa.example%2F1.jpg") == nil)
     }

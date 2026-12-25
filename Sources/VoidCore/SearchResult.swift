@@ -13,7 +13,7 @@ struct SearchResult {
         let address: String?
         if isSite("google"), link.path() == "/imgres" { address = value("imgurl") }
         else if isSite("bing"), link.path().hasPrefix("/images/") { address = value("mediaurl") }
-        else if isSite("yandex"), link.path().hasPrefix("/images/") { address = value("img_url") }
+        else if isSite("yandex"), link.path().hasSuffix("/search") { address = value("img_url") } // the page has a name in every language
         else { return nil }
         guard let url = address.flatMap({ HTMLScan.webURL($0, base: nil) }) else { return nil }
         picture = OfferedImage(url: url, declaredWidth: (value("w") ?? value("expw")).flatMap(Int.init))
