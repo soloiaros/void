@@ -11,6 +11,26 @@ Videos need `yt-dlp` and `ffmpeg`. Void finds them if Homebrew installed them:
 
     brew install yt-dlp ffmpeg
 
+## Tune the void
+
+While Void is in beta, its dropdown has a **Shader tweaks (beta)** section with every setting of the black hole. Changes show at once and are kept after quitting. **Copy all** puts every value on the clipboard as JSON, together with the build it came from.
+
+To make those values the new defaults, put them in `Sources/VoidCore/Tweaks.swift`. That list is the only place a setting is declared: the shader's `Tweaks` struct, the dropdown, the saved values and the copied text are all made from it. Colours are red, green and blue from 0 to 1 in Display P3.
+
+To see copied values without opening the app, save them as a file:
+
+    build/Void.app/Contents/MacOS/Void --render-still <screen.png> <out.png> <x> <y> <shadow radius> <time> <tweaks.json>
+
+To leave beta, set `isBeta` to `false` in `Package.swift`. The section goes, and the void uses the defaults.
+
+## Make the installer
+
+    scripts/build-dmg.sh
+
+This builds the app and `build/Void.dmg`. In its window the Applications folder is the void, drawn by the shader of that same build. If Void is opened from the .dmg, or for the first time from anywhere but Applications, it shows the same window with the void running and copies itself into Applications when it is dropped in.
+
+To send the .dmg to other people, sign it with a Developer ID certificate and have Apple notarize it. Otherwise macOS refuses to open it on their Macs.
+
 ## Screen Recording
 
 The void bends whatever is behind it, so it has to see the screen. Without Screen Recording it is only a flat black hole; everything else still works. The picture is used only while the void is open, and is never saved or sent.
@@ -22,8 +42,10 @@ Anyone who has the signed app can read the certificate's name, which includes an
 ## Where things are
 
 - `Sources/Void/VoidShader.swift`: the black hole (light bending, gas disk, ring)
+- `Sources/VoidCore/Tweaks.swift`: every setting of the void, with its default and range
 - `Sources/Void/VoidScene.swift`: how it opens, leans, swallows and closes
 - `Sources/Void/ScreenBehind.swift`: the live picture of the screen it bends
 - `Sources/Void/DragMonitor.swift`: notices drags that start in a browser
+- `Sources/Void/InstallView.swift` and `scripts/dmg-layout.m`: the install window, live and in the .dmg
 - `Sources/VoidCore`: finding the original file, downloading, naming, history
 - `scripts/test.sh`: runs the tests
