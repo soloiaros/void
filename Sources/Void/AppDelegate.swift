@@ -177,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
                 DispatchQueue.main.async { NSApp.terminate(nil) }
             }
         }
-        present("install", title: "Void", InstallView(model: model) { [weak self] in
+        present("install", title: "Void", isClosable: false, InstallView(model: model) { [weak self] in
             self?.windows["install"]?.close()
             self?.begin()
         })
@@ -214,11 +214,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         permissions.allowBending()
     }
 
-    private func present(_ key: String, title: String, _ view: some View) {
+    private func present(_ key: String, title: String, isClosable: Bool = true, _ view: some View) {
         let window = windows[key] ?? {
             let host = NSHostingController(rootView: view)
             let window = NSWindow(contentViewController: host)
-            window.styleMask = [.titled, .closable]
+            window.styleMask = isClosable ? [.titled, .closable] : [.titled]
             window.title = title
             window.isReleasedWhenClosed = false
             // Centred at its real size, or it grows out of the middle after it opens.
