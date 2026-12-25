@@ -15,18 +15,18 @@ public enum FileNaming {
     }
 
     /// "<site> - <page title> - <date>", e.g. "pinterest - Sunset Beach - 2026-12-24"
-    public static func baseName(site: String, title: String, date: Date) -> String {
+    public static func baseName(site: String, title: String, date: Date, part: String? = nil) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         let cleanSite = clean(site).isEmpty ? "web" : clean(site)
         var cleanTitle = clean(stripSiteSuffix(title, site: site))
         if cleanTitle.isEmpty { cleanTitle = "untitled" }
-        // macOS allows 255 bytes per name; leave room for the extension and a " (2)".
+        // macOS allows 255 bytes per name; leave room for " - 2 of 10", a " (2)" and the extension.
         let fixed = "\(cleanSite) -  - 0000-00-00".utf8.count
         while cleanTitle.utf8.count + fixed > 220 { cleanTitle.removeLast() }
         cleanTitle = cleanTitle.trimmingCharacters(in: .whitespaces)
-        return "\(cleanSite) - \(cleanTitle) - \(formatter.string(from: date))"
+        return "\(cleanSite) - \(cleanTitle) - \(formatter.string(from: date))" + (part.map { " - \($0)" } ?? "")
     }
 
     /// Adds " (2)", " (3)"… until the name is free.
