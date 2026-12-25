@@ -17,10 +17,16 @@ struct Resolver: Sendable {
         var page: URL?
         var width: Int?
         var height: Int?
+        /// "2 of 4", for one of several from the same post.
+        var part: String?
     }
 
     let web: Web
     let engine: VideoEngine?
+    /// The post, when it was already read for another item of the same drop.
+    var post: ThreadsPost?
+    /// Called when a drop turns out to hold several photos or videos. This resolver goes on with the first.
+    var onSeveral: @Sendable (ThreadsPost) async -> Void = { _ in }
 
     func resolve(_ payload: DropPayload, folder: URL) async throws -> Resolution {
         if let found = try await threads(payload) { return found }
@@ -34,29 +40,30 @@ struct Resolver: Sendable {
     /// Nil when the drop isn't from a Threads post, or is a picture that isn't part of it (someone's profile photo, say).
     private func threads(_ payload: DropPayload) async throws -> Resolution? {
         guard let (code, page) = [payload.link, payload.page].compactMap({ $0.flatMap(ThreadsPost.address) }).first else { return nil }
-        let post: ThreadsPost?
-        do { post = try await web.open(page, headers: ThreadsPost.headers).html.flatMap { ThreadsPost(html: $0, code: code) } } catch {
+        var post = self.post
+        do { if post == nil { post = try await web.open(page, headers: ThreadsPost.headers).html.flatMap { ThreadsPost(html: $0, code: code) } } } catch {
             // The dropped picture itself can still be saved without its page.
             if payload.images.isEmpty || error is CancellationError || Web.isNetworkLoss(error) { throw error }
             return nil
         }
 
-        let item: ThreadsPost.Item?
+        // A dropped picture means that picture; a link means everything in the post.
         if !payload.images.isEmpty {
-            item = post?.items.first { item in payload.images.contains { item.shows($0.url) } }
-            if item == nil { return nil }
-        } else {
-            guard let post else { throw DownloadFailure(.noMedia, "That post is gone, or needs a sign-in") }
-            // A photo is dragged along with its picture, so a bare link to a post's media was dragged from a video.
-            let isMedia = payload.link?.lastPathComponent == "media"
-            item = (isMedia ? post.items.first { $0.video != nil } : nil) ?? post.items.first
+            guard let post, let item = post.items.first(where: { item in payload.images.contains { item.shows($0.url) } }) else { return nil }
+            return try await file(for: item, title: post.title, page: page)
         }
-        guard let item else { throw DownloadFailure.noMedia }
-        if let video = item.video {
-            return Resolution(media: .file(video), type: .video, isOriginal: true, title: post?.title, page: page,
-                              width: item.width, height: item.height)
-        }
-        return try await largest(of: item.pictures, page: page, title: post?.title)
+        guard let post else { throw DownloadFailure(.noMedia, "That post is gone, or needs a sign-in") }
+        let index = payload.item ?? 0
+        guard post.items.indices.contains(index) else { throw DownloadFailure.noMedia }
+        if payload.item == nil, post.items.count > 1 { await onSeveral(post) }
+        var found = try await file(for: post.items[index], title: post.title, page: page)
+        if post.items.count > 1 { found.part = "\(index + 1) of \(post.items.count)" }
+        return found
+    }
+
+    private func file(for item: ThreadsPost.Item, title: String?, page: URL) async throws -> Resolution {
+        guard let video = item.video else { return try await largest(of: item.pictures, page: page, title: title) }
+        return Resolution(media: .file(video), type: .video, isOriginal: true, title: title, page: page, width: item.width, height: item.height)
     }
 
     // MARK: Photos

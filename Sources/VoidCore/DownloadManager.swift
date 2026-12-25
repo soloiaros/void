@@ -18,11 +18,18 @@ public final class DownloadManager: ObservableObject {
 
     private let folder: () -> URL
     private let historyFile: URL
-    private let web = Web()
+    private let web: Web
     private var waiting: [UUID] = []
+    /// Posts already read, for the other items of the same drop.
+    private var posts: [UUID: ThreadsPost] = [:]
     private var running: [UUID: Task<Void, Never>] = [:]
 
-    public init(supportFolder: URL = Profile.supportFolder, folder: @escaping () -> URL) {
+    public convenience init(supportFolder: URL = Profile.supportFolder, folder: @escaping () -> URL) {
+        self.init(supportFolder: supportFolder, web: Web(), folder: folder)
+    }
+
+    init(supportFolder: URL, web: Web, folder: @escaping () -> URL) {
+        self.web = web
         self.folder = folder
         historyFile = supportFolder.appendingPathComponent("history.json")
         load()
@@ -35,6 +42,52 @@ public final class DownloadManager: ObservableObject {
         let active = records.filter { $0.status.isActive }
         guard !active.isEmpty else { return nil }
         return active.reduce(0) { $0 + (progress[$1.id] ?? 0) } / Double(active.count)
+    }
+
+    // MARK: Whole drops
+
+    /// Everything one drop is saving or has saved. `id` is what `add` returned.
+    public func drop(_ id: UUID) -> [DownloadRecord] { records.filter { $0.id == id || $0.drop == id } }
+
+    /// 0...1 over the whole drop. Nil while nothing has started to arrive.
+    public func progress(ofDrop id: UUID) -> Double? {
+        let all = drop(id)
+        guard all.contains(where: { progress[$0.id] != nil || !$0.status.isActive }) else { return nil }
+        return all.reduce(0) { $0 + ($1.status.isActive ? progress[$1.id] ?? 0 : 1) } / Double(all.count)
+    }
+
+    /// Nil while any of it is still going, or when none of it is left in the history.
+    public func outcome(ofDrop id: UUID) -> DropOutcome? {
+        let all = drop(id)
+        guard !all.isEmpty, !all.contains(where: { $0.status.isActive }) else { return nil }
+        let saved = all.filter { $0.status == .done }
+        if let failed = all.first(where: { $0.status == .failed }) {
+            let reason = failed.failureReason ?? "The download failed"
+            return .failed(all.count == 1 ? reason : "Saved \(saved.count) of \(all.count). \(reason)")
+        }
+        return saved.count == all.count ? .saved(count: saved.count, original: saved.allSatisfy(\.isOriginal)) : .cancelled
+    }
+
+    public func cancelDrop(_ id: UUID) { drop(id).filter { $0.status.isActive }.forEach { cancel($0.id) } }
+
+    /// The first record turned out to be one of several, so the others get their own, next in line.
+    private func split(_ id: UUID, into post: ThreadsPost) {
+        guard running[id]?.isCancelled == false, let index = records.firstIndex(where: { $0.id == id }), records[index].payload.item == nil else { return }
+        records[index].payload.item = 0
+        records[index].drop = id
+        if let title = post.title { records[index].title = title }
+        let others = post.items.indices.dropFirst().map { item in
+            var record = DownloadRecord(payload: records[index].payload, createdAt: records[index].createdAt)
+            record.payload.item = item
+            record.drop = id
+            record.title = records[index].title
+            return record
+        }
+        records.insert(contentsOf: others, at: index + 1)
+        waiting.insert(contentsOf: others.map(\.id), at: 0)
+        others.forEach { posts[$0.id] = post }
+        save()
+        startNext()
     }
 
     // MARK: Actions
@@ -53,6 +106,7 @@ public final class DownloadManager: ObservableObject {
     public func cancel(_ id: UUID) {
         if let index = waiting.firstIndex(of: id) {
             waiting.remove(at: index)
+            posts[id] = nil
             finish(id) { $0.status = .cancelled }
         } else {
             // The running task has the last word: if the file landed first, the entry ends as done.
@@ -68,6 +122,7 @@ public final class DownloadManager: ObservableObject {
             $0.status = .queued
             $0.failureKind = nil
             $0.failureReason = nil
+            $0.drop = nil // it is on its own now
         }
         waiting.append(id)
         save()
@@ -95,14 +150,16 @@ public final class DownloadManager: ObservableObject {
             let id = waiting.removeFirst()
             guard let record = record(id) else { continue }
             update(id) { $0.status = .downloading }
-            let job = DownloadJob(web: web, engine: VideoEngine.locate(), payload: record.payload, destination: folder(), date: record.createdAt)
+            var job = DownloadJob(web: web, engine: VideoEngine.locate(), payload: record.payload, destination: folder(), date: record.createdAt)
+            job.post = posts.removeValue(forKey: id)
+            job.onSeveral = { [weak self] post in await self?.split(id, into: post) }
             let report: @Sendable (Double) -> Void = { [weak self] value in
                 Task { @MainActor [weak self] in
                     guard let self, self.running[id] != nil else { return }
                     self.progress[id] = max(value, self.progress[id] ?? 0)
                 }
             }
-            running[id] = Task { [weak self] in
+            running[id] = Task { [weak self, job] in
                 let result = await job.run(progress: report)
                 self?.settle(id, result)
             }
@@ -201,6 +258,8 @@ struct DownloadJob: Sendable {
     let destination: URL
     let date: Date
     var retryDelays: [Duration] = [.seconds(2), .seconds(4), .seconds(8)]
+    var post: ThreadsPost?
+    var onSeveral: @Sendable (ThreadsPost) async -> Void = { _ in }
 
     func run(progress: @escaping @Sendable (Double) -> Void) async -> Result<Output, Error> {
         var delays = retryDelays[...]
@@ -225,7 +284,7 @@ struct DownloadJob: Sendable {
                  try files.createDirectory(at: url, withIntermediateDirectories: true); return url }()
         defer { try? files.removeItem(at: staging) }
 
-        let found = try await Resolver(web: web, engine: engine).resolve(payload, folder: staging)
+        let found = try await Resolver(web: web, engine: engine, post: post, onSeveral: onSeveral).resolve(payload, folder: staging)
         var staged = staging.appendingPathComponent("media")
         var mime = ""
         var mediaURL: URL?
@@ -249,7 +308,7 @@ struct DownloadJob: Sendable {
             ?? details.type.rawValue
 
         try Task.checkCancellation()
-        let base = FileNaming.baseName(site: site, title: title, date: date)
+        let base = FileNaming.baseName(site: site, title: title, date: date, part: found.part)
         let file = try place(staged, base: base, ext: details.ext)
         let size = (try? files.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
         return Output(file: file, site: site, title: title, mediaURL: mediaURL, type: details.type, size: size,

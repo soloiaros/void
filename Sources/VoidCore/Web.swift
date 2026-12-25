@@ -7,8 +7,10 @@ struct Web: Sendable {
     static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
     private let session: URLSession
 
-    init() {
+    /// `protocols` lets tests stand in for a site.
+    init(protocols: [AnyClass] = []) {
         let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = protocols + (config.protocolClasses ?? [])
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 30
         config.httpAdditionalHeaders = ["User-Agent": Self.userAgent, "Accept-Language": "en-US,en;q=0.9"]

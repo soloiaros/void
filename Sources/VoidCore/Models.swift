@@ -54,6 +54,8 @@ public struct DropPayload: Codable, Equatable, Sendable {
     public var altText: String?
     /// The browser's own copy of a dropped photo. Used only when no address can be downloaded.
     public var browserCopy: URL?
+    /// Which photo or video of a post that has several, counted from 0. Nil means all of them.
+    public var item: Int?
 
     public init(images: [OfferedImage] = [], link: URL? = nil, page: URL? = nil,
                 pageTitle: String? = nil, altText: String? = nil, browserCopy: URL? = nil) {
@@ -95,6 +97,8 @@ public struct DownloadRecord: Codable, Identifiable, Equatable, Sendable {
     public var failureKind: FailureKind?
     public var failureReason: String?
     public var createdAt: Date
+    /// Shared by everything one drop saved. Nil when the drop was a single file.
+    public var drop: UUID?
 
     public init(id: UUID = UUID(), payload: DropPayload, createdAt: Date = Date()) {
         self.id = id
@@ -118,4 +122,11 @@ public struct DownloadRecord: Codable, Identifiable, Equatable, Sendable {
         default: return false
         }
     }
+}
+
+/// How a whole drop ended, however many files it held.
+public enum DropOutcome: Equatable, Sendable {
+    case saved(count: Int, original: Bool)
+    case failed(String)
+    case cancelled
 }

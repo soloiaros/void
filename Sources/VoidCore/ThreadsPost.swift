@@ -1,8 +1,8 @@
 import Foundation
 
 /// A public post on Threads. The page holds the post as JSON, next to replies and suggestions that have media of their own.
-struct ThreadsPost {
-    struct Item {
+struct ThreadsPost: Sendable {
+    struct Item: Sendable {
         /// The video's address, or nil for a photo.
         var video: URL?
         /// Every size of the photo, or of the video's cover.
