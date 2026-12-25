@@ -13,7 +13,9 @@ enum InstallArt {
     static let shadow = iconSide / 2 / 3.1
 
     /// Dark and plain, with one line to read. Finder writes names in black over a picture, so there each name gets a pale patch.
+    /// Its picture is also larger than the window, or making the window larger would show white around it.
     static func background(scale: CGFloat, forFinder: Bool) -> CGImage? {
+        let size = forFinder ? CGSize(width: 1280, height: 800) : self.size
         guard let context = CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
@@ -24,7 +26,7 @@ enum InstallArt {
         NSColor(displayP3Red: 0.070, green: 0.067, blue: 0.074, alpha: 1).setFill()
         NSRect(origin: .zero, size: size).fill()
         for (name, spot, width) in [("Void", app, 54.0), ("Applications", void, 104.0)] {
-            let middle = CGPoint(x: spot.x, y: size.height - spot.y - iconSide / 2 - 15)
+            let middle = CGPoint(x: spot.x, y: size.height - spot.y - iconSide / 2 - (forFinder ? 22 : 15))
             if forFinder {
                 NSColor(displayP3Red: 0.80, green: 0.78, blue: 0.75, alpha: 1).setFill()
                 NSBezierPath(roundedRect: NSRect(x: middle.x - width / 2, y: middle.y - 11, width: width, height: 22), xRadius: 11, yRadius: 11).fill()
@@ -32,7 +34,7 @@ enum InstallArt {
                 write(name, at: middle, size: 13, white: 0.80)
             }
         }
-        write("Drop Void into the void to install", at: CGPoint(x: size.width / 2, y: 62), size: 17, white: 0.92)
+        write("Drop Void into the void to install", at: CGPoint(x: self.size.width / 2, y: size.height - 338), size: 17, white: 0.92)
         return context.makeImage()
     }
 

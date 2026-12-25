@@ -88,9 +88,10 @@ int main(int argc, const char *argv[]) {
         NSMutableData *records = [NSMutableData data], *one = [NSMutableData data];
         uint32_t count = 0;
         u32(one, 1);
-        // The size includes the title bar. The places are the middles of the icons; Rendering.swift draws the background to match.
+        // The size includes the title bar, and leaves room for the tab bar and path bar: Finder shows them if the person has them on.
+        // The places are the middles of the icons; InstallArt.swift draws the background to match.
         record(records, &count, @".", "bwsp", "blob", plist(@{
-            @"WindowBounds": @"{{240, 160}, {640, 428}}", @"SidebarWidth": @0,
+            @"WindowBounds": @"{{240, 160}, {640, 480}}", @"SidebarWidth": @0,
             @"ShowSidebar": @NO, @"ContainerShowSidebar": @NO, @"ShowStatusBar": @NO, @"ShowPathbar": @NO, @"ShowTabView": @NO,
             @"ShowToolbar": @NO, @"PreviewPaneVisibility": @NO }));
         record(records, &count, @".", "icvl", "type", [NSData dataWithBytes:"icnv" length:4]);
