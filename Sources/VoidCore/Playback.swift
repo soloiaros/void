@@ -17,6 +17,14 @@ struct Playback: Sendable {
         return true
     }
 
+    /// The size it is shown at. What a site says about it isn't always true.
+    static func size(of file: URL) async -> CGSize? {
+        guard let track = try? await AVURLAsset(url: file).loadTracks(withMediaType: .video).first,
+              let (size, turn) = try? await track.load(.naturalSize, .preferredTransform) else { return nil }
+        let shown = CGRect(origin: .zero, size: size).applying(turn).size
+        return shown.width >= 1 && shown.height >= 1 ? shown : nil
+    }
+
     /// Formats macOS may not play, going by what a site says about them. Only for guessing how long a download will take.
     static func mayNeedConverting(codecs: [String]) -> Bool {
         codecs.contains { codec in ["vp8", "vp08", "vp9", "vp09", "av01", "av1", "opus", "vorbis", "theora", "mp3"].contains { codec.lowercased().hasPrefix($0) } }

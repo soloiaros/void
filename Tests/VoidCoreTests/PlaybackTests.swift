@@ -72,6 +72,7 @@ import Testing
         for _ in 0..<1200 where manager.activeCount > 0 { try await Task.sleep(for: .milliseconds(50)) }
         let record = try #require(manager.records.first)
         #expect(record.status == .done && record.isOriginal, "\(record.failureReason ?? "")")
+        #expect(record.width == 320 && record.height == 240)
         #expect(await Playback.plays(try #require(record.fileURL)))
         #expect(try FileManager.default.contentsOfDirectory(atPath: saved.path).count == 1)
     }

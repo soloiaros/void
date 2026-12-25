@@ -354,6 +354,7 @@ struct DownloadJob: Sendable {
                 details.ext = "mp4"
                 isConverted = true
             }
+            if let size = await Playback.size(of: staged) { (details.width, details.height) = (Int(size.width.rounded()), Int(size.height.rounded())) }
         }
         let page = payload.page ?? found.page ?? payload.sourceURL
         let site = page.map(FileNaming.siteName) ?? "web"
