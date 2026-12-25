@@ -101,6 +101,16 @@ import Testing
         #expect(Playback.Contents("Invalid data found when processing input").video == nil)
     }
 
+    @Test func asksForAVideoNotAPage() throws {
+        let page = "text/html,application/xhtml+xml,*/*;q=0.8"
+        let info: [String: Any] = ["title": "cat", "http_headers": ["Accept": page, "Referer": "https://a.b"],
+                                   "formats": [["height": 720, "http_headers": ["Accept": page]], ["http_headers": ["Accept": "video/mp4"]]]]
+        let asked = try #require(VideoEngine.askingForVideo(info) as? [String: Any])
+        #expect(asked["http_headers"] as? [String: String] == ["Accept": "*/*", "Referer": "https://a.b"] && asked["title"] as? String == "cat")
+        let formats = try #require(asked["formats"] as? [[String: Any]])
+        #expect(formats.map { ($0["http_headers"] as? [String: String])?["Accept"] } == ["*/*", "video/mp4"] && formats[0]["height"] as? Int == 720)
+    }
+
     @Test func onlyRelabelsWhatIsAlreadyFine() throws {
         let hevc = Playback.Contents("Stream #0:0: Video: hevc (Main) (hev1 / 0x31766568), yuv420p(tv), 1920x1080\nStream #0:1: Audio: aac (LC), 44100 Hz")
         let repack = try #require(Playback.arguments(.repack, hevc))

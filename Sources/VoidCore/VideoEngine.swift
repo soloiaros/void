@@ -59,7 +59,7 @@ public struct VideoEngine: Sendable {
         if let ext = json["ext"] as? String, UTType(filenameExtension: ext)?.conforms(to: .image) == true { throw DownloadFailure.noMedia }
 
         let file = folder.appendingPathComponent("info.json")
-        try JSONSerialization.data(withJSONObject: json).write(to: file)
+        try JSONSerialization.data(withJSONObject: Self.askingForVideo(json)).write(to: file)
         let height = json["height"] as? Int
         let tallest = all.filter { $0["has_drm"] as? Bool != true && ($0["vcodec"] as? String) != "none" }
             .compactMap { $0["height"] as? Int }.max()
@@ -74,6 +74,21 @@ public struct VideoEngine: Sendable {
             width: json["width"] as? Int, height: height,
             isOriginal: height == nil || tallest == nil || height! >= tallest!, weights: weights,
             codecs: parts.flatMap { [$0["vcodec"], $0["acodec"]].compactMap { $0 as? String } })
+    }
+
+    /// yt-dlp asks for everything as if it were a web page, and some sites then send a page about the video instead of the video.
+    static func askingForVideo(_ value: Any) -> Any {
+        if let list = value as? [Any] { return list.map(askingForVideo) }
+        guard var fields = value as? [String: Any] else { return value }
+        for (key, inner) in fields {
+            if key == "http_headers", var headers = inner as? [String: Any] {
+                if (headers["Accept"] as? String)?.hasPrefix("text/html") == true { headers["Accept"] = "*/*" }
+                fields[key] = headers
+            } else if inner is [Any] || inner is [String: Any] {
+                fields[key] = askingForVideo(inner)
+            }
+        }
+        return fields
     }
 
     /// On a site for music, only having sound is the answer. On an ordinary page it is a clip next to whatever the page is about.
