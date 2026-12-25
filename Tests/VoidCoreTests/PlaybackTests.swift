@@ -113,6 +113,12 @@ import Testing
         #expect(formats.map { ($0["http_headers"] as? [String: String])?["Accept"] } == ["*/*", "video/mp4"] && formats[0]["height"] as? Int == 720)
     }
 
+    @Test func aPageAboutAPictureIsNotAboutAVideo() {
+        let gif = VideoEngine.picture(["ext": "gif", "url": "https://a.b/earth.gif", "title": "Earth"])
+        #expect(gif == VideoEngine.Picture(url: URL(string: "https://a.b/earth.gif")!))
+        #expect(VideoEngine.picture(["ext": "mp4", "url": "https://a.b/earth.mp4"]) == nil && VideoEngine.picture([:]) == nil)
+    }
+
     @Test func takesTheLargestVersionOfAPagesFirstVideo() {
         func first(_ html: String) -> String? { Resolver.videoFiles(HTMLScan(html), base: URL(string: "https://a.b/")!).first?.lastPathComponent }
         #expect(first("""

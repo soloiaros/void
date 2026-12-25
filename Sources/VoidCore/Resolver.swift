@@ -197,6 +197,11 @@ struct Resolver: Sendable {
             return stream(info, pageTitle: title, link: link)
         }
         guard case .failure(let engineError) = found else { throw DownloadFailure.noMedia }
+        if let picture = engineError as? VideoEngine.Picture {
+            do { return try await largest(of: [OfferedImage(url: picture.url)], page: base, title: title) } catch {
+                if error is CancellationError || Web.isNetworkLoss(error) { throw error }
+            }
+        }
         let engineFailure = engineError as? DownloadFailure
         // Falling back to a preview picture would hide the real answer for these.
         if let engineFailure, engineFailure.kind == .protected || engineFailure == .audioOnly { throw engineFailure }
