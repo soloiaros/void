@@ -2,7 +2,7 @@ import AppKit
 import VoidCore
 
 /// Notices when a photo, link or tab starts being dragged in a browser.
-/// It watches mouse movement and the drag pasteboard. Until something is dropped on the void it only notes the address being
+/// It watches mouse movement and the drag pasteboard. Until something comes close to the void it only notes the address being
 /// dragged, keeps it in memory, and forgets it at the next click.
 @MainActor
 final class DragMonitor {

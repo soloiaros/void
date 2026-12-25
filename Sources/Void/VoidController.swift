@@ -21,6 +21,7 @@ final class VoidController {
     private var isPlacing = false
     private var isInviting = false
     private var isLetGoInReach = false
+    private var early = EarlyLook()
     private var picked = -1 // the pasteboard's change count when something was last taken from it
     private let gulpSound = NSSound(named: "Bottle")
     private var showing = 0 // changes on every new state, so a late timer can tell it is out of date
@@ -46,6 +47,7 @@ final class VoidController {
         sourceApp = app
         isInviting = true
         isLetGoInReach = false
+        early.forget()
         VoidLog.drag("began in \(app?.bundleIdentifier ?? "?")")
         show(.inviting)
     }
@@ -71,6 +73,7 @@ final class VoidController {
         // With the button up over the void it was a drop, whether or not the browser said so. One that is cancelled still has it down.
         if isLetGoInReach || (canvas.isPointerInReach && NSEvent.pressedMouseButtons & 1 == 0) { return pickUp() }
         isInviting = false
+        early.forget()
         settleDown()
     }
 
@@ -81,6 +84,14 @@ final class VoidController {
         accept(pasteboard)
     }
 
+    /// The drag has come close enough to be dropped here.
+    func cameInReach(_ pasteboard: NSPasteboard) {
+        guard isInviting else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        early.keep(DropReader.read(pasteboard, firstAddress: firstAddress()), count: pasteboard.changeCount)
+        VoidLog.drag("read ahead in \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
+    }
+
     func accept(_ info: NSDraggingInfo) -> Bool {
         VoidLog.drag("drop arrived")
         guard info.draggingPasteboard.changeCount != picked else { return true } // late, and already on its way
@@ -88,7 +99,8 @@ final class VoidController {
     }
 
     @discardableResult private func accept(_ pasteboard: NSPasteboard) -> Bool {
-        var payload = DropReader.read(pasteboard, firstAddress: firstAddress())
+        var payload = early.fuller(than: DropReader.read(pasteboard, firstAddress: firstAddress()), count: pasteboard.changeCount)
+        early.forget()
         let promises = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
         isInviting = false
         picked = pasteboard.changeCount

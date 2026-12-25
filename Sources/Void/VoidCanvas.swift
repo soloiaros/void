@@ -125,6 +125,7 @@ final class VoidCanvas: NSView {
         if dragged == nil {
             dragged = look(at: sender)
             VoidLog.drag("came in reach, allows \(sender.draggingSourceOperationMask.rawValue)")
+            controller?.cameInReach(sender.draggingPasteboard)
         }
         if let dragged, model.mode == .inviting {
             if hole.scene.grip(on: item(dragged)) > 0 { hold(dragged, sender) } else { letGo(sender) }
