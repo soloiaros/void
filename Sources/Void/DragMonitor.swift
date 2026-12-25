@@ -46,10 +46,12 @@ final class DragMonitor {
             isPressed = false
             firstLook.start(after: countBefore)
         }
-        guard !isDragging, event.timestamp - lastCheck > 0.05 else { return }
+        guard !isDragging, event.timestamp - lastCheck > (firstLook.isWaiting ? 0.01 : 0.05) else { return }
         lastCheck = event.timestamp
         let count = pasteboard.changeCount
-        guard count != countBefore, let types = pasteboard.types, !types.isEmpty else { return }
+        guard count != countBefore else { return }
+        firstLook.look()
+        guard firstLook.isSettled, let types = pasteboard.types, !types.isEmpty else { return }
         countBefore = count
         let app = Self.app(at: pressedAt) ?? NSWorkspace.shared.frontmostApplication
         guard isBrowser(app), DropReader.looksLikeMedia(types) else { return }
@@ -100,32 +102,4 @@ final class DragMonitor {
         if let extra = ProcessInfo.processInfo.environment["VOID_EXTRA_BROWSER"], Profile.name != nil { ids.insert(extra) }
         return ids
     }
-}
-
-/// Looks at the drag pasteboard every millisecond while a drag is starting, because the first address can be gone in five.
-private final class FirstLook: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "app.void.firstlook", qos: .userInteractive)
-    private let lock = NSLock()
-    private var found: String?
-    private var turn = 0
-
-    var address: String? { lock.withLock { found } }
-
-    func start(after count: Int) {
-        let current = lock.withLock { turn += 1; found = nil; return turn }
-        queue.async { [weak self] in
-            let pasteboard = NSPasteboard(name: .drag)
-            let deadline = Date(timeIntervalSinceNow: 3)
-            while let self, lock.withLock({ self.turn == current }), Date() < deadline {
-                // The change shows up slightly before the address does, so it keeps looking until there is one.
-                if pasteboard.changeCount != count, let address = pasteboard.string(forType: .URL) {
-                    return lock.withLock { if self.turn == current { self.found = address } }
-                }
-                usleep(1000)
-            }
-        }
-    }
-
-    func stop() { lock.withLock { turn += 1 } }
-    func forget() { lock.withLock { turn += 1; found = nil } }
 }
