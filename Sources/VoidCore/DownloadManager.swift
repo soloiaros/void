@@ -56,9 +56,10 @@ public final class DownloadManager: ObservableObject {
         return all.reduce(0) { $0 + ($1.status.isActive ? progress[$1.id] ?? 0 : 1) } / Double(all.count)
     }
 
+    public func outcome(ofDrop id: UUID) -> DropOutcome? { Self.outcome(of: drop(id)) }
+
     /// Nil while any of it is still going, or when none of it is left in the history.
-    public func outcome(ofDrop id: UUID) -> DropOutcome? {
-        let all = drop(id)
+    public static func outcome(of all: [DownloadRecord]) -> DropOutcome? {
         guard !all.isEmpty, !all.contains(where: { $0.status.isActive }) else { return nil }
         let saved = all.filter { $0.status == .done }
         if let failed = all.first(where: { $0.status == .failed }) {

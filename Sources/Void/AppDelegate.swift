@@ -168,8 +168,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
     /// One notification per drop, once all of it is finished.
     private func notify(_ record: DownloadRecord) {
-        let drop = record.drop ?? record.id
-        guard settings.notifies, let outcome = downloads.outcome(ofDrop: drop) else { return }
+        let drop = record.drop.map(downloads.drop) ?? [record]
+        guard settings.notifies, let outcome = DownloadManager.outcome(of: drop) else { return }
         let content = UNMutableNotificationContent()
         switch outcome {
         case .saved(let count, let original):
@@ -177,11 +177,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             content.subtitle = original ? "" : "Not original quality"
             content.body = count == 1 ? record.displayName : record.title
         case .failed(let reason):
-            content.title = "Couldn't save" + (downloads.drop(drop).count > 1 ? " everything" : "")
+            content.title = "Couldn't save" + (drop.count > 1 ? " everything" : "")
             content.body = "\(reason): \(record.title)"
         case .cancelled: return
         }
-        if let path = downloads.drop(drop).compactMap(\.filePath).first { content.userInfo = ["path": path] }
+        if let path = drop.compactMap(\.filePath).first { content.userInfo = ["path": path] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: record.id.uuidString, content: content, trigger: nil))
     }
 
