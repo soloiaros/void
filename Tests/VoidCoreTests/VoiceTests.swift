@@ -2,7 +2,8 @@ import Foundation
 import Testing
 @testable import VoidCore
 
-@Suite("What the void sounds like")
+/// One at a time: they are hard work, and would hold up the tests that go by the clock.
+@Suite("What the void sounds like", .serialized)
 struct VoiceTests {
     /// Plays the voice into memory. A low rate keeps it quick.
     private struct Player {
