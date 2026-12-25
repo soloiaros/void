@@ -62,8 +62,15 @@ enum Rendering {
         let place = SIMD4(Float(frame.minX / size.width), Float(frame.minY / size.height), Float(side / size.width), Float(side / size.height))
         scene.hasScreen = true
         var script = DemoScript(start: SIMD2(-290, 110), half: SIMD2(72, 49.5))
+        var sound = SoundTrack()
         for index in 0..<Int(DemoScript.length * rate) {
             let held = script.play(&scene, at: Double(index) / rate, step: Float(1 / rate))
+            let time = Double(index) / rate, before = time - 1 / rate
+            func passes(_ moment: Double) -> Bool { before < moment && time >= moment }
+            if passes(0.35) { sound.play(.open) }
+            if passes(2.0) { sound.play(.swallow) }
+            if passes(4.2) { sound.play(.saved) }
+            sound.follow(scene.voice, for: 1 / rate)
             guard let context = canvas(screen.width, screen.height),
                   let hole = renderer.image(scene.uniforms(view: SIMD2(repeating: Float(side)), scale: Float(scale), screen: place), scene.tweaks) else { return false }
             context.draw(screen, in: CGRect(origin: .zero, size: size))
@@ -75,7 +82,48 @@ enum Rendering {
             }
             guard write(context, to: folder.appendingPathComponent(String(format: "%04d.png", index))) else { return false }
         }
-        return true
+        return sound.write(to: folder.appendingPathComponent("sound.wav"))
+    }
+
+    /// What each thing the void does sounds like, one file for each, for listening to and measuring.
+    static func sounds(into folder: URL) -> Bool {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let far = SIMD2<Float>(-420, 140), rate = 60.0
+        /// Plays a script of cues and stages, with the dragged thing at `place` along the way in: 0 is far off and 1 at the hole.
+        func act(_ name: String, _ length: Double, place: (Double) -> Float?, _ events: [(Double, VoidScene.Stage?, VoidVoice.Cue?)]) -> Bool {
+            var scene = VoidScene(), track = SoundTrack(), next = 0
+            for index in 0..<Int(length * rate) {
+                let time = Double(index) / rate
+                if let way = place(time) {
+                    let at = far * (1 - way), item = VoidScene.Item(middle: at, half: SIMD2(72, 49.5))
+                    scene.pointer = at
+                    scene.held = scene.grip(on: item) > 0 ? item : nil
+                }
+                while next < events.count, events[next].0 <= time {
+                    let (_, stage, cue) = events[next]
+                    if cue == .swallow { scene.swallow(from: scene.pointer ?? far, half: SIMD2(72, 49.5)) }
+                    if let stage { scene.stage = stage }
+                    if let cue { track.play(cue) }
+                    next += 1
+                }
+                scene.step(Float(1 / rate))
+                track.follow(scene.voice, for: 1 / rate)
+            }
+            return track.write(to: folder.appendingPathComponent(name + ".wav"))
+        }
+        func ease(_ time: Double, _ from: Double, _ to: Double) -> Float {
+            let t = Float(min(max((time - from) / (to - from), 0), 1))
+            return t * t * (3 - 2 * t)
+        }
+        let swallowed: [(Double, VoidScene.Stage?, VoidVoice.Cue?)] = [(0.1, .inviting, .open), (2.6, nil, .swallow), (3.65, .working, nil)]
+        let near: (Double) -> Float? = { $0 < 2.6 ? 0.85 * ease($0, 0.5, 2.1) : nil }
+        return act("saved", 8.5, place: near, swallowed + [(4.6, .resting, .saved), (5.9, .hidden, nil)])
+            && act("failed", 7, place: near, swallowed + [(4.6, .resting, .failed)])
+            && act("cancelled", 6, place: near, swallowed + [(4.6, .hidden, .leave)])
+            && act("let go outside", 5, place: { $0 < 2.4 ? 0.6 * ease($0, 0.4, 1.2) * (1 - ease($0, 1.4, 2.3)) : nil }, [(0.1, .inviting, .open), (2.4, .hidden, .leave)])
+            && act("held close", 6, place: { 0.85 * ease($0, 0.3, 1) }, [(0.1, .inviting, .open)])
+            && act("passing by", 3, place: { _ in 0 }, [(0.1, .inviting, .open), (1.2, .hidden, .leave)])
+            && act("moved", 1.5, place: { _ in nil }, [(0, .resting, nil), (0.3, nil, .settle)])
     }
 
     /// One frame with the hole at a chosen size and place, all in pixels, for comparing with a reference.
