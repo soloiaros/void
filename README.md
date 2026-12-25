@@ -39,6 +39,14 @@ macOS ties that permission to the app's signature. The build signs with the cert
 
 Anyone who has the signed app can read the certificate's name, which includes an email address. To give Void to other people, sign with a Developer ID certificate instead.
 
+## When a drop goes wrong
+
+Beta builds note what happens during each drag: which browser it began in, whether it came close enough, and whether the drop arrived. They never note what was dragged. To read the last ten minutes:
+
+    log show --last 10m --info --predicate 'subsystem == "app.void.mac"'
+
+Firefox keeps the address of a dragged tab to itself, so Void can't open for one. Drag the icon in the address bar instead.
+
 ## Where things are
 
 - `Sources/Void/VoidShader.swift`: the black hole (light bending, gas disk, ring)
