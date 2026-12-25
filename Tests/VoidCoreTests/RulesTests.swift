@@ -154,6 +154,12 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         #expect(VideoEngine.failure("<urlopen error [Errno 8] nodename nor servname provided>").kind == .network)
         #expect(DownloadJob.describe(URLError(.cannotFindHost)) == DownloadFailure(.network, "That site can't be found"))
         #expect(DownloadJob.describe(URLError(.timedOut)).message == "The site took too long to answer")
+        let full = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        #expect(DownloadJob.describe(full).message == "The disk is full")
+        #expect(DownloadJob.describe(CocoaError(.fileWriteOutOfSpace)).message == "The disk is full")
+        #expect(DownloadJob.describe(URLError(.cannotWriteToFile, userInfo: [NSUnderlyingErrorKey: full])).message == "The disk is full")
+        #expect(DownloadJob.describe(URLError(.cannotWriteToFile)).kind == .disk)
+        #expect(DownloadJob.describe(URLError(.serverCertificateUntrusted)).message == "Void can't connect to that site securely")
         #expect(DownloadJob.describe(URLError(.notConnectedToInternet)).message == "The network connection was lost")
     }
 }

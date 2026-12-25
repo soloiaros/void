@@ -355,9 +355,20 @@ struct DownloadJob: Sendable {
     static func describe(_ error: Error) -> DownloadFailure {
         if let failure = error as? DownloadFailure { return failure }
         if Web.isNetworkLoss(error) { return DownloadFailure(.network, Web.reason(error)) }
-        if let error = error as? CocoaError {
-            return DownloadFailure(.disk, error.code == .fileWriteOutOfSpace ? "The disk is full" : "Void can't write to the download folder")
+        // The real cause is often wrapped inside a more general error.
+        let causes = sequence(first: error as NSError) { $0.userInfo[NSUnderlyingErrorKey] as? NSError }
+        if causes.contains(where: { $0.domain == NSPOSIXErrorDomain && [ENOSPC, EDQUOT].contains(Int32($0.code))
+            || $0.domain == NSCocoaErrorDomain && $0.code == NSFileWriteOutOfSpaceError }) {
+            return DownloadFailure(.disk, "The disk is full")
         }
-        return DownloadFailure(.site, "The site did not allow the download")
+        if error is CocoaError { return DownloadFailure(.disk, "Void can't write to the download folder") }
+        switch (error as? URLError)?.code {
+        case .cannotCreateFile, .cannotOpenFile, .cannotWriteToFile, .cannotCloseFile, .cannotMoveFile:
+            return DownloadFailure(.disk, "Void can't write to the disk")
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot:
+            return DownloadFailure(.site, "Void can't connect to that site securely")
+        default:
+            return DownloadFailure(.site, "The site did not allow the download")
+        }
     }
 }
