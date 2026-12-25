@@ -121,7 +121,7 @@ public struct VideoEngine: Sendable {
         let text = errors.lowercased()
         func has(_ words: String...) -> Bool { words.contains { text.contains($0) } }
         if has("drm") { return .protected }
-        if has("could be found in this tweet") { return .photoPost }
+        if has("could be found in this tweet") || (has("[twitter]") && has("is not a video")) { return .photoPost }
         if has("sign in", "log in", "login", "logged-in", "--cookies", "private video", "account", "members-only") { return .signIn }
         if has("unsupported url", "no video", "there is no", "no media", "no formats", "is not a valid url") { return .noMedia }
         if has("timed out", "failed to resolve", "nodename nor servname", "network is", "connection reset", "connection refused",

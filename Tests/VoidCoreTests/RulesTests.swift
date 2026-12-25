@@ -178,6 +178,7 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         #expect(VideoEngine.failure("ERROR: [x] This video is DRM protected") == .protected)
         #expect(VideoEngine.failure("ERROR: Sign in to confirm your age") == .signIn)
         #expect(VideoEngine.failure("ERROR: [twitter] 1: No video could be found in this tweet") == .photoPost)
+        #expect(VideoEngine.failure("ERROR: [twitter] 1: Media #1 is not a video") == .photoPost, "a link to one photo of the post")
         #expect(VideoEngine.failure("ERROR: Unsupported URL: https://a.example") == .noMedia)
         #expect(VideoEngine.failure("<urlopen error [Errno 8] nodename nor servname provided>").kind == .network)
         #expect(DownloadJob.describe(URLError(.cannotFindHost)) == DownloadFailure(.network, "That site can't be found"))
