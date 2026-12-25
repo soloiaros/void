@@ -47,7 +47,7 @@ struct TweaksSection: View {
     private func group(_ group: TweakGroup) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(group.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(group.tweaks) { TweakRow(tweak: $0, tweaks: tweaks) }
+            ForEach(group.tweaks) { TweakRow(tweak: $0, current: tweaks.values[$0], tweaks: tweaks) }
         }
     }
 
@@ -60,6 +60,7 @@ struct TweaksSection: View {
 
 private struct TweakRow: View {
     let tweak: Tweak
+    let current: [Float] // passed in, so a row is drawn again when its own value changes, and only then
     let tweaks: TweakSettings
 
     var body: some View {
@@ -87,10 +88,10 @@ private struct TweakRow: View {
 
     private var name: some View {
         Text(tweak.name).font(.callout).lineLimit(1).frame(width: 128, alignment: .leading)
-            .foregroundStyle(tweaks.values[tweak] == tweak.standard ? .secondary : .primary)
+            .foregroundStyle(current == tweak.standard ? .secondary : .primary)
     }
 
-    private var value: Double { Double(text(tweaks.values[tweak][0])) ?? 0 }
+    private var value: Double { Double(text(current[0])) ?? 0 }
     private func set(_ value: Double) { tweaks.set(tweak, to: [Float(value)]) }
 
     /// The slider moves in steps a person would type.
@@ -103,7 +104,7 @@ private struct TweakRow: View {
 
     // The shader works in the same colour space, so what the picker shows is what it draws.
     private static let space = CGColorSpace(name: CGColorSpace.displayP3)!
-    private var color: CGColor { CGColor(colorSpace: Self.space, components: tweaks.values[tweak].map { CGFloat($0) } + [1])! }
+    private var color: CGColor { CGColor(colorSpace: Self.space, components: current.map { CGFloat($0) } + [1])! }
     private func set(_ color: CGColor) {
         guard let parts = color.converted(to: Self.space, intent: .relativeColorimetric, options: nil)?.components, parts.count >= 3 else { return }
         tweaks.set(tweak, to: parts.prefix(3).map { (Float($0) * 1000).rounded() / 1000 })
