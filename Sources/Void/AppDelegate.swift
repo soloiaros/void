@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     private let popover = NSPopover()
     private var statusItem: NSStatusItem!
     private var outsideClicks: Any?
+    private var resizes: AnyCancellable?
     private var windows: [String: NSWindow] = [:]
     private var watches: Set<AnyCancellable> = []
 
@@ -89,7 +90,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             popover.contentSize = content.fittingSize
         }
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+        if let window = popover.contentViewController?.view.window {
+            window.makeKey()
+            theVoid.dropdown = window.frame
+            // It grows when a section is opened, and may then reach the void.
+            resizes = NotificationCenter.default.publisher(for: NSWindow.didResizeNotification, object: window)
+                .sink { [weak self] _ in self?.theVoid.dropdown = window.frame }
+        }
         theVoid.beginPlacing(on: anchor.window?.screen)
         // Clicks in other apps close the dropdown. Clicks on the void are ours, so dragging it keeps the dropdown open.
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -121,6 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
         corner.orderOut(nil)
+        resizes = nil
+        theVoid.dropdown = nil
         if NSColorPanel.sharedColorPanelExists { NSColorPanel.shared.close() }
         theVoid.endPlacing()
     }

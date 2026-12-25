@@ -166,13 +166,18 @@ final class VoidController {
         settleDown()
     }
 
+    /// Where the dropdown is, while it is open. The void steps aside so both can be seen; its saved place stays the same.
+    var dropdown: NSRect? {
+        didSet { if isPlacing, dropdown != nil, dropdown != oldValue { glide() } }
+    }
+
     func sizeChanged() { if isPlacing { show(.placing) } }
 
     /// Shows a changed shader setting at once, whatever the void is doing.
     func tweaksChanged() {
         model.diameter = diameter
         canvas.apply(tweaks.values, diameter: diameter)
-        if model.mode != .hidden, panel.frame.size != frame.size { panel.setFrame(frame, display: true) }
+        if model.mode != .hidden, panel.frame.size != frame.size, !canvas.isMoving { panel.setFrame(frame, display: true) }
     }
 
     var canMove: Bool { model.mode == .placing }
@@ -183,12 +188,16 @@ final class VoidController {
         let room = self.room(on: screen)
         settings.anchor = VoidAnchor(x: (center.x - room.minX) / room.width, y: (center.y - room.minY) / room.height)
             .snapped(width: room.width, height: room.height)
+        glide()
+        canvas.look(on: screen)
+    }
+
+    private func glide() {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.28
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(self.frame, display: true)
         }
-        canvas.look(on: screen)
     }
 
     // MARK: Showing and hiding
@@ -258,8 +267,13 @@ final class VoidController {
 
     private var frame: NSRect {
         let room = room(on: current), side = VoidScene.viewSide(diameter: diameter, tweaks.values)
-        return NSRect(x: room.minX + room.width * settings.anchor.x - side / 2,
-                      y: room.minY + room.height * settings.anchor.y - side / 2, width: side, height: side)
+        var middle = NSPoint(x: room.minX + room.width * settings.anchor.x, y: room.minY + room.height * settings.anchor.y)
+        let clear = diameter * 0.75
+        if isPlacing, let dropdown, dropdown.insetBy(dx: -clear, dy: -clear).contains(middle) {
+            let left = dropdown.minX - clear
+            middle.x = left >= room.minX ? left : dropdown.maxX + clear
+        }
+        return NSRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side)
     }
 
     /// Moves the message inwards when the void sits in a corner, so all of it can be read.

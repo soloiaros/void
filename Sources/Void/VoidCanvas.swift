@@ -14,6 +14,7 @@ final class VoidCanvas: NSView {
     private let model: VoidModel
     private let hole = VoidMetalView(size: 400)
     private var grab: NSPoint?
+    var isMoving: Bool { grab != nil }
 
     init(model: VoidModel) {
         self.model = model
