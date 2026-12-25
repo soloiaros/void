@@ -132,6 +132,17 @@ import Testing
         #expect(try await choice([version("plays", 1080, "avc1.640032", 4000), version("doesNot", 1080, "vp09.00.40.08", 6000), version("neither", 1080, "av01.0.08M.08", 5000)]) == "plays")
     }
 
+    @Test("A cover that links to a video stands for the video", arguments: [
+        ("https://www.instagram.com/someone/reel/DhFJMbVPsNO/", true), ("https://www.instagram.com/reel/DhFJMbVPsNO/", true),
+        ("https://www.instagram.com/reels/DhMo2fHvHgv/", true), ("https://www.instagram.com/someone/reels/", false),
+        ("https://www.instagram.com/reels/", false), ("https://www.instagram.com/reels/audio/123/", false), ("https://www.instagram.com/someone/", false),
+        ("https://www.facebook.com/share/v/1AbC/", true), ("https://fb.watch/abc/", true), ("https://www.facebook.com/share/p/1AbC/", false),
+        ("https://www.youtube.com/watch?v=aqz-KE-bpKQ", true), ("https://www.youtube.com/@someone", false),
+    ]) func coversStandForTheirVideo(link: String, isVideo: Bool) throws {
+        let cover = OfferedImage(url: try #require(URL(string: "https://cdn.example/cover.jpg")))
+        #expect(DropPayload(images: [cover], link: URL(string: link)).isPhoto == !isVideo)
+    }
+
     @Test func aPageAboutAPictureIsNotAboutAVideo() {
         let gif = VideoEngine.picture(["ext": "gif", "url": "https://a.b/earth.gif", "title": "Earth"])
         #expect(gif == VideoEngine.Picture(url: URL(string: "https://a.b/earth.gif")!))

@@ -7,7 +7,9 @@ public enum VideoPages {
         #"^(www\.|player\.)?vimeo\.com/(video/)?\d+"#, #"^(www\.|m\.)?tiktok\.com/.+/video/\d+"#,
         #"^(www\.)?dailymotion\.com/video/"#, #"^(www\.)?twitch\.tv/(videos/|[^/]+/clip/)"#,
         #"^clips\.twitch\.tv/."#, #"^(www\.|mobile\.)?(x|twitter)\.com/[^/]+/status/\d+/video/"#,
-        #"^(www\.)?instagram\.com/(reel|reels|tv)/"#, #"^(www\.|m\.)?facebook\.com/(watch|reel/|[^/]+/videos/)"#,
+        // On someone's profile a reel is /name/reel/code. Without a code it is only the list of their reels.
+        #"^(www\.)?instagram\.com/([^/]+/)?(reel|reels|tv)/(?!audio/)[^/]"#,
+        #"^(www\.|m\.)?facebook\.com/(watch|reel/|[^/]+/videos/|share/[vr]/)"#, #"^fb\.watch/."#,
         #"^(www\.)?streamable\.com/."#,
     ]
 
