@@ -57,7 +57,7 @@ struct DropdownView: View {
             HStack {
                 Button("Permissions…", action: actions.showPermissions)
                 Spacer()
-                Button("Quit Void") { NSApp.terminate(nil) }.keyboardShortcut("q")
+                Button("Quit Void") { NSApp.terminate(nil) }
             }
         }
         .padding(14)
