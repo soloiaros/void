@@ -64,7 +64,7 @@ struct DropdownView: View {
             Divider().padding(.vertical, 10)
             VStack(alignment: .leading, spacing: 9) {
                 option("Pause Void", $settings.isPaused)
-                option("Sound on drop", $settings.playsSound)
+                option("Sounds", $settings.playsSound)
                 option("Notifications", $settings.notifies)
                 option("Launch at login", Binding(get: { launchesAtLogin }, set: { launchesAtLogin = actions.setLaunchAtLogin($0) }))
             }

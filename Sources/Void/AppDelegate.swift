@@ -10,8 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     private let settings = VoidSettings()
     private let tweaks = TweakSettings(defaults: BuildName.isBeta ? Profile.defaults : nil)
     private lazy var downloads = DownloadManager { [settings] in settings.folder }
-    private lazy var theVoid = VoidController(settings: settings, tweaks: tweaks, downloads: downloads)
+    private lazy var theVoid = VoidController(settings: settings, tweaks: tweaks, downloads: downloads, sound: sound)
     private lazy var permissions = Permissions(settings: settings)
+    private let sound = VoidSound()
     private let drags = DragMonitor()
     private let popover = NSPopover()
     private let openings = Openings()
@@ -58,6 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         // These publish just before the value changes, so the reaction waits for the next turn of the run loop.
         downloads.objectWillChange.merge(with: settings.objectWillChange).receive(on: RunLoop.main)
             .sink { [weak self] in self?.refresh() }.store(in: &watches)
+        settings.$playsSound.removeDuplicates().sink { [sound] isOn in
+            let isNew = isOn && !sound.isOn
+            sound.isOn = isOn
+            if isNew { sound.play(.saved) } // so it is clear what was turned on
+        }.store(in: &watches)
         settings.$size.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.theVoid.sizeChanged() }.store(in: &watches)
         tweaks.$values.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in self?.theVoid.tweaksChanged() }.store(in: &watches)
         refresh()
@@ -187,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
     private func showInstall() {
         let model = InstallModel()
+        model.sound = sound
         model.mayReplace = { [unowned model] in
             guard model.isAlreadyThere else { return true }
             let alert = NSAlert()

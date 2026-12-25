@@ -23,14 +23,16 @@ final class VoidController {
     private var isLetGoInReach = false
     private var early = EarlyLook()
     private var picked = -1 // the pasteboard's change count when something was last taken from it
-    private let gulpSound = NSSound(named: "Bottle")
+    private let sound: VoidSound
     private var showing = 0 // changes on every new state, so a late timer can tell it is out of date
 
-    init(settings: VoidSettings, tweaks: TweakSettings, downloads: DownloadManager) {
+    init(settings: VoidSettings, tweaks: TweakSettings, downloads: DownloadManager, sound: VoidSound) {
         self.settings = settings
         self.tweaks = tweaks
         self.downloads = downloads
+        self.sound = sound
         canvas = VoidCanvas(model: model)
+        canvas.sound = sound
         panel = VoidPanel(canvas)
         canvas.controller = self
         canvas.prepare()
@@ -57,6 +59,7 @@ final class VoidController {
         isLetGoInReach = false
         early.forget()
         VoidLog.drag("began in \(app?.bundleIdentifier ?? "?")")
+        sound.play(.open)
         show(.inviting)
         canvas.leaveOutWhatIsDragged()
     }
@@ -84,6 +87,7 @@ final class VoidController {
         if isLetGoInReach || (canvas.isInReach(place) && NSEvent.pressedMouseButtons & 1 == 0) { return pickUp() }
         isInviting = false
         early.forget()
+        sound.play(.leave)
         settleDown()
     }
 
@@ -148,10 +152,9 @@ final class VoidController {
     }
 
     private func gulp() {
-        // Waking the audio hardware can take half a second, so it must not hold up the drop.
-        if settings.playsSound, let gulpSound { DispatchQueue.global(qos: .userInitiated).async { gulpSound.play() } }
         show(.swallowing)
         canvas.swallow()
+        sound.play(.swallow)
     }
 
     private func begin(_ payload: DropPayload) {
@@ -205,6 +208,7 @@ final class VoidController {
 
     func cancelTracked() {
         guard case .working = model.mode, let tracked else { return }
+        sound.play(.leave)
         downloads.cancelDrop(tracked)
     }
 
@@ -244,6 +248,7 @@ final class VoidController {
         let room = self.room(on: screen)
         settings.anchor = VoidAnchor(x: (center.x - room.minX) / room.width, y: (center.y - room.minY) / room.height)
             .snapped(width: room.width, height: room.height)
+        sound.play(.settle)
         glide()
         canvas.look(on: screen)
     }
@@ -278,6 +283,11 @@ final class VoidController {
         switch mode {
         case .failed, .succeeded: panel.ignoresMouseEvents = true
         default: panel.ignoresMouseEvents = false
+        }
+        switch mode {
+        case .succeeded: sound.play(.saved)
+        case .failed: sound.play(.failed)
+        default: break
         }
         canvas.apply(mode, diameter: diameter, tweaks: tweaks.values)
         panel.orderFrontRegardless()

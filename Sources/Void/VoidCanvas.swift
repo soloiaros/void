@@ -77,6 +77,11 @@ final class VoidCanvas: NSView {
 
     func leaveOutWhatIsDragged() { hole.leaveOutWhatIsDragged() }
 
+    var sound: VoidSound? {
+        get { hole.sound }
+        set { hole.sound = newValue }
+    }
+
     var fallTime: Double { Double(hole.scene.fallTime) }
 
     func rest() { hole.stop() }

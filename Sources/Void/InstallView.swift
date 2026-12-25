@@ -8,6 +8,7 @@ import VoidCore
 final class InstallModel: ObservableObject {
     @Published var problem: String?
     @Published var isBusy = false
+    var sound: VoidSound?
     /// Asks before an older copy goes to the Trash.
     var mayReplace: () -> Bool = { true }
     var installed: (URL) -> Void = { _ in }
@@ -114,6 +115,7 @@ final class InstallStage: VoidStage {
             scene.held = grab != nil && scene.grip(on: item) > 0 ? item : nil
         }
         scene.step(step)
+        model.sound?.follow(scene.voice)
         return isInside || scene.held != nil ? nil : place
     }
 
@@ -129,6 +131,7 @@ final class InstallStage: VoidStage {
         let mouse = convert(event.locationInWindow, from: nil)
         guard !isInside, iconFrame.contains(mouse) else { return }
         model.problem = nil
+        model.sound?.play(.open)
         grab = CGSize(width: mouse.x - at.x, height: mouse.y - at.y)
         NSCursor.closedHand.set()
     }
@@ -146,6 +149,7 @@ final class InstallStage: VoidStage {
         // Anywhere the picture looks bent is close enough, as on the screen.
         let reach = CGFloat(scene.unit * VoidScene.extent(scene.tweaks) * 1.36)
         if hypot(at.x - hole.x, at.y - hole.y) < reach { letGo() }
+        if !isInside { model.sound?.play(.leave) }
     }
 
     /// Lets Void fall in, and copies it once it is gone.
@@ -156,10 +160,12 @@ final class InstallStage: VoidStage {
         model.problem = nil
         scene.stage = .inviting
         scene.swallow(from: SIMD2(Float(at.x - hole.x), Float(hole.y - at.y)), half: SIMD2(repeating: Float(InstallArt.iconSide / 2)))
+        model.sound?.play(.swallow)
         Task {
             try? await Task.sleep(for: .seconds(Double(scene.fallTime)))
             scene.stage = .working // the ring turns while Void is copied
             guard await !model.install() else { return }
+            model.sound?.play(.failed)
             at = home
             isInside = false
             model.isBusy = false

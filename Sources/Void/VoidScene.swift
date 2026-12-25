@@ -213,6 +213,21 @@ struct VoidScene {
         twist += (1.5 * grip * grip * tweaks["twist"] - twist) * min(dt * 8, 1)
     }
 
+    /// What it sounds like right now. At rest and as a progress ring it is quiet.
+    var voice: VoidVoice.State {
+        var out = VoidVoice.State()
+        guard stage == .inviting || fall != nil else { return out }
+        out.open = min(shadow / unit, 1.2)
+        out.closeness = closeness
+        out.grip = fall != nil ? 1 : held.map { grip(on: $0) } ?? 0
+        out.pulse = sin(beat)
+        out.horizon = horizon
+        return out
+    }
+
+    /// Seconds from letting go until the last of it passes the horizon.
+    var horizon: Float { Fall.gone / tweaks["swallowSpeed"] }
+
     /// `view` is the size in pixels, `scale` pixels per point, `screen` where the view sits on the display as fractions.
     func uniforms(view: SIMD2<Float>, scale: Float, screen: SIMD4<Float>) -> Uniforms {
         var out = Uniforms()
