@@ -81,7 +81,7 @@ final class VoidController {
     private func pickUp() {
         let pasteboard = NSPasteboard(name: .drag)
         VoidLog.drag("no drop arrived, reading the pasteboard")
-        accept(pasteboard)
+        accept(pasteboard, isLate: true)
     }
 
     /// The drag has come close enough to be dropped here.
@@ -98,10 +98,11 @@ final class VoidController {
         return accept(info.draggingPasteboard)
     }
 
-    @discardableResult private func accept(_ pasteboard: NSPasteboard) -> Bool {
+    @discardableResult private func accept(_ pasteboard: NSPasteboard, isLate: Bool = false) -> Bool {
         var payload = early.fuller(than: DropReader.read(pasteboard, firstAddress: firstAddress()), count: pasteboard.changeCount)
         early.forget()
-        let promises = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
+        // Once the drag is over, no browser keeps its promise of a file, and waiting for it takes seconds.
+        let promises = isLate ? [] : pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver] ?? []
         isInviting = false
         picked = pasteboard.changeCount
         guard !payload.isEmpty || !promises.isEmpty else {
