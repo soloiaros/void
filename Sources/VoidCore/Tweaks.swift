@@ -93,9 +93,9 @@ extension Tweak {
         ]),
         TweakGroup(name: "Glow", tweaks: [
             .number("haze", "Haze", 0.17, 0...1),
-            .number("hazeSide", "Haze on the bright side", 0.40, 0...1.5),
+            .number("hazeSide", "Bright side haze", 0.40, 0...1.5),
             .number("halo", "Halo", 0.16, 0...1),
-            .number("flash", "Flash when swallowing", 1.3, 0...4),
+            .number("flash", "Swallow flash", 1.3, 0...4),
             .color("hazeColor", "Color", 1, 0.89, 0.77),
         ]),
         TweakGroup(name: "Progress ring", tweaks: [

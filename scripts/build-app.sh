@@ -12,6 +12,12 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/Void" "$app/Contents/MacOS/Void"
 cp Support/Info.plist "$app/Contents/Info.plist"
+# Names the build, so copied shader settings say where they came from. A plus means it had changes that weren't committed.
+if commit="$(git rev-parse --short HEAD 2>/dev/null)"; then
+  [[ -z "$(git status --porcelain -- Sources Package.swift Support)" ]] || commit+="+"
+  plutil -replace CFBundleVersion -string "$(git rev-list --count HEAD)" "$app/Contents/Info.plist"
+  plutil -insert VoidCommit -string "$commit" "$app/Contents/Info.plist"
+fi
 
 icons="build/Void.iconset"
 rm -rf "$icons"; mkdir -p "$icons"
