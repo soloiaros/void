@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 @testable import VoidCore
 
 /// A tiny web server, so downloads are tested over real HTTP without touching the internet.
-private final class TestSite: @unchecked Sendable {
+final class TestSite: @unchecked Sendable {
     struct Reply { var status = 200; var type = "text/html"; var body = Data(); var delay = 0.0; var truncated = false }
     private let listener: NWListener
     private let queue = DispatchQueue(label: "test-site")
@@ -55,7 +55,7 @@ private final class TestSite: @unchecked Sendable {
     }
 }
 
-private func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1) -> Data {
+func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1) -> Data {
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     let data = NSMutableData()
