@@ -140,10 +140,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
     private func present(_ key: String, title: String, _ view: some View) {
         let window = windows[key] ?? {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            let host = NSHostingController(rootView: view)
+            let window = NSWindow(contentViewController: host)
             window.styleMask = [.titled, .closable]
             window.title = title
             window.isReleasedWhenClosed = false
+            // Centred at its real size, or it grows out of the middle after it opens.
+            window.setContentSize(host.view.fittingSize)
             window.center()
             windows[key] = window
             return window
