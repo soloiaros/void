@@ -39,6 +39,7 @@ struct Web: Sendable {
         request.setValue("text/html,application/xhtml+xml,image/*,video/*;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: request)
         defer { bytes.task.cancel() }
+        if let http = response as? HTTPURLResponse, Self.isBrowserCheck(http) { throw DownloadFailure.browserOnly }
         try Self.check(response)
         let mime = response.mimeType?.lowercased() ?? ""
         let final = response.url ?? url
@@ -134,6 +135,12 @@ struct Web: Sendable {
               let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0 else { return nil }
         return ImageInfo(width: width, height: height)
+    }
+
+    /// Cloudflare and Amazon both name the page they send in place of the real one.
+    private static func isBrowserCheck(_ response: HTTPURLResponse) -> Bool {
+        response.value(forHTTPHeaderField: "cf-mitigated") == "challenge"
+            || ["challenge", "captcha"].contains(response.value(forHTTPHeaderField: "x-amzn-waf-action"))
     }
 
     private static func check(_ response: URLResponse) throws {

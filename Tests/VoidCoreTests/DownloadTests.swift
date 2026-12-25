@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 /// A tiny web server, so downloads are tested over real HTTP without touching the internet.
 final class TestSite: @unchecked Sendable {
-    struct Reply { var status = 200; var type = "text/html"; var body = Data(); var delay = 0.0; var truncated = false }
+    struct Reply { var status = 200; var type = "text/html"; var body = Data(); var delay = 0.0; var truncated = false; var headers = "" }
     private let listener: NWListener
     private let queue = DispatchQueue(label: "test-site")
     private var replies: [String: Reply] = [:]
@@ -47,7 +47,7 @@ final class TestSite: @unchecked Sendable {
             queue.asyncAfter(deadline: .now() + reply.delay) { [self] in
                 if counts { current -= 1 }
                 let length = reply.truncated ? reply.body.count * 2 : reply.body.count
-                var out = Data("HTTP/1.1 \(reply.status) X\r\nContent-Type: \(reply.type)\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n".utf8)
+                var out = Data("HTTP/1.1 \(reply.status) X\r\nContent-Type: \(reply.type)\r\nContent-Length: \(length)\r\n\(reply.headers)Connection: close\r\n\r\n".utf8)
                 out.append(reply.body)
                 connection.send(content: out, completion: .contentProcessed { _ in connection.cancel() })
             }
@@ -250,6 +250,11 @@ func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1
         site["/empty"] = .init(body: Data("<title>Nothing here</title>".utf8))
         let empty = try await run(DropPayload(link: site.base.appending(path: "empty")))
         #expect(empty.status == .failed && empty.failureKind == .noMedia)
+        for (path, status, header) in [("cloudflare", 403, "cf-mitigated: challenge\r\n"), ("amazon", 202, "x-amzn-waf-action: challenge\r\n")] {
+            site["/" + path] = .init(status: status, body: Data("<title>Just a moment</title>".utf8), headers: header)
+            let checked = try await run(DropPayload(link: site.base.appending(path: path)))
+            #expect(checked.failureReason == DownloadFailure.browserOnly.message)
+        }
         #expect(files.isEmpty)
     }
 
