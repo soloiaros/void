@@ -221,7 +221,7 @@ struct Resolver: Sendable {
             return try await mainPhoto(scan, base: base, title: title)
         } catch let failure as DownloadFailure where failure.kind == .noMedia {
             // Nothing to save: the engine's reason ("needs sign-in", "network lost") says more than "nothing found".
-            if let engineFailure, [.signInRequired, .network].contains(engineFailure.kind) { throw engineFailure }
+            if let engineFailure, [.signInRequired, .network].contains(engineFailure.kind) || engineFailure == .photoPost { throw engineFailure }
             throw failure
         }
     }

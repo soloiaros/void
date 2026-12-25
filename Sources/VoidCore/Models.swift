@@ -29,6 +29,8 @@ public struct DownloadFailure: Error, Equatable, Sendable {
     /// The site is rate-limiting or down, so nothing is known about the file yet.
     static let busy = DownloadFailure(.site, "The site is busy, try again in a minute")
     public static let noMedia = DownloadFailure(.noMedia, "No photo or video found there")
+    /// X shares the videos in a post with other apps, but not its photos. A photo dragged out of the post works.
+    static let photoPost = DownloadFailure(.noMedia, "No video in that post. For a photo, drag the photo itself")
     public static let missingEngine = DownloadFailure(.missingEngine, "Streaming video needs yt-dlp and ffmpeg")
 }
 
