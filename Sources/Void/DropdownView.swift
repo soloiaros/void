@@ -25,6 +25,7 @@ struct DropdownView: View {
     private let isTuning = false
     #endif
     @State private var launchesAtLogin = false
+    @State private var timesOpened = 0
     @State private var bendsScreen = true
 
     var body: some View {
@@ -72,6 +73,7 @@ struct DropdownView: View {
         .frame(width: 340)
         .frame(maxHeight: actions.room())
         .onAppear {
+            timesOpened += 1
             launchesAtLogin = actions.launchesAtLogin()
             bendsScreen = actions.bendsScreen()
         }
@@ -118,7 +120,7 @@ struct DropdownView: View {
     }
 
     private func row(_ record: DownloadRecord) -> some View {
-        RecordRow(record: record, progress: downloads.progress[record.id], downloads: downloads)
+        RecordRow(record: record, progress: downloads.progress[record.id], downloads: downloads, timesOpened: timesOpened)
     }
 
     private func option(_ title: String, _ value: Binding<Bool>) -> some View {
@@ -130,6 +132,8 @@ private struct RecordRow: View {
     let record: DownloadRecord
     let progress: Double?
     let downloads: DownloadManager
+    /// Makes the row look again whether the file is still there each time the dropdown opens.
+    let timesOpened: Int
     @State private var isHovered = false
     @State private var thumbnail: NSImage?
 
@@ -161,7 +165,7 @@ private struct RecordRow: View {
             else { Button("Remove from history") { downloads.remove(record.id) } }
         }
         .help(canOpen ? "Click to show in Finder, double-click to open" : record.title)
-        .task(id: record.filePath) { await loadThumbnail() }
+        .task(id: canOpen ? record.filePath : nil) { await loadThumbnail() }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Show in Finder", reveal)
     }
