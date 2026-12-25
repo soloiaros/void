@@ -13,10 +13,17 @@ struct DropdownActions {
     var room: () -> CGFloat
 }
 
+/// Counts how often the dropdown was opened. Its view stays alive in between, so `onAppear` runs only the first time.
+@MainActor
+final class Openings: ObservableObject {
+    @Published var count = 0
+}
+
 struct DropdownView: View {
     @ObservedObject var settings: VoidSettings
     @ObservedObject var downloads: DownloadManager
     let tweaks: TweakSettings
+    @ObservedObject var openings: Openings
     let actions: DropdownActions
     @State private var showsAll = false
     #if BETA
@@ -25,7 +32,6 @@ struct DropdownView: View {
     private let isTuning = false
     #endif
     @State private var launchesAtLogin = false
-    @State private var timesOpened = 0
     @State private var bendsScreen = true
 
     var body: some View {
@@ -72,8 +78,7 @@ struct DropdownView: View {
         .padding(14)
         .frame(width: 340)
         .frame(maxHeight: actions.room())
-        .onAppear {
-            timesOpened += 1
+        .onChange(of: openings.count, initial: true) {
             launchesAtLogin = actions.launchesAtLogin()
             bendsScreen = actions.bendsScreen()
         }
@@ -120,7 +125,7 @@ struct DropdownView: View {
     }
 
     private func row(_ record: DownloadRecord) -> some View {
-        RecordRow(record: record, progress: downloads.progress[record.id], downloads: downloads, timesOpened: timesOpened)
+        RecordRow(record: record, progress: downloads.progress[record.id], downloads: downloads, timesOpened: openings.count)
     }
 
     private func option(_ title: String, _ value: Binding<Bool>) -> some View {

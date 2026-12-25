@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     private lazy var permissions = Permissions(settings: settings)
     private let drags = DragMonitor()
     private let popover = NSPopover()
+    private let openings = Openings()
     private var statusItem: NSStatusItem!
     private var outsideClicks: Any?
     private var changes: AnyCancellable?
@@ -29,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
         popover.behavior = .applicationDefined // the void has to stay clickable while this is open
         popover.delegate = self
-        let dropdown = NSHostingController(rootView: DropdownView(settings: settings, downloads: downloads, tweaks: tweaks, actions: DropdownActions(
+        let dropdown = NSHostingController(rootView: DropdownView(settings: settings, downloads: downloads, tweaks: tweaks, openings: openings, actions: DropdownActions(
             chooseFolder: { [weak self] in self?.chooseFolder() },
             showPermissions: { [weak self] in self?.showPermissions() },
             setLaunchAtLogin: { [settings] on in
@@ -87,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         let anchor = self.anchor
         if popover.isShown { return popover.performClose(nil) }
         NSApp.activate()
+        openings.count += 1
         // Placed at its real size: a popover that grows after it opens slides off the top of the screen.
         if let content = popover.contentViewController?.view {
             content.layoutSubtreeIfNeeded()
@@ -95,6 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         if let window = popover.contentViewController?.view.window {
             window.makeKey()
+            // Otherwise the keyboard starts out on "Clear history", one press of the space bar from losing it.
+            DispatchQueue.main.async { window.makeFirstResponder(nil) }
             theVoid.dropdown = window.frame
             // It grows when a section is opened, and may then reach the void.
             let center = NotificationCenter.default
