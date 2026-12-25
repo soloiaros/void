@@ -19,6 +19,11 @@ struct DropdownView: View {
     let tweaks: TweakSettings
     let actions: DropdownActions
     @State private var showsAll = false
+    #if BETA
+    @AppStorage("showsTweaks", store: Profile.defaults) private var isTuning = false
+    #else
+    private let isTuning = false
+    #endif
     @State private var launchesAtLogin = false
     @State private var bendsScreen = true
 
@@ -97,11 +102,12 @@ struct DropdownView: View {
                 Text("Drag a photo or link from your browser. The void opens on its own.")
                     .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true).padding(.vertical, 8)
             } else if showsAll {
-                ScrollView { LazyVStack(spacing: 2) { ForEach(downloads.records) { row($0) } } }.frame(height: 300)
+                ScrollView { LazyVStack(spacing: 2) { ForEach(downloads.records) { row($0) } } }.frame(minHeight: 100, idealHeight: 300, maxHeight: 300)
                 Button("Show fewer") { showsAll = false }.buttonStyle(.link).font(.callout)
             } else {
-                VStack(spacing: 2) { ForEach(downloads.records.prefix(5)) { row($0) } }
-                if downloads.records.count > 5 {
+                let shown = isTuning ? 2 : 5 // the open tweaks need the room
+                VStack(spacing: 2) { ForEach(downloads.records.prefix(shown)) { row($0) } }
+                if downloads.records.count > shown {
                     Button("Show all \(downloads.records.count)") { showsAll = true }.buttonStyle(.link).font(.callout)
                 }
             }
