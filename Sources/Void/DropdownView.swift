@@ -9,11 +9,14 @@ struct DropdownActions {
     var launchesAtLogin: () -> Bool
     var bendsScreen: () -> Bool
     var allowBending: () -> Void
+    /// How tall the dropdown may be on the display it opens on.
+    var room: () -> CGFloat
 }
 
 struct DropdownView: View {
     @ObservedObject var settings: VoidSettings
     @ObservedObject var downloads: DownloadManager
+    let tweaks: TweakSettings
     let actions: DropdownActions
     @State private var showsAll = false
     @State private var launchesAtLogin = false
@@ -39,6 +42,10 @@ struct DropdownView: View {
                     Button("Change…", action: actions.chooseFolder)
                 }
             }
+            #if BETA
+            Divider().padding(.vertical, 10)
+            TweaksSection(tweaks: tweaks)
+            #endif
             Divider().padding(.vertical, 10)
             VStack(alignment: .leading, spacing: 9) {
                 option("Pause Void", $settings.isPaused)
@@ -55,6 +62,7 @@ struct DropdownView: View {
         }
         .padding(14)
         .frame(width: 340)
+        .frame(maxHeight: actions.room())
         .onAppear {
             launchesAtLogin = actions.launchesAtLogin()
             bendsScreen = actions.bendsScreen()

@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
 
         popover.behavior = .applicationDefined // the void has to stay clickable while this is open
         popover.delegate = self
-        let dropdown = NSHostingController(rootView: DropdownView(settings: settings, downloads: downloads, actions: DropdownActions(
+        let dropdown = NSHostingController(rootView: DropdownView(settings: settings, downloads: downloads, tweaks: tweaks, actions: DropdownActions(
             chooseFolder: { [weak self] in self?.chooseFolder() },
             showPermissions: { [weak self] in self?.showPermissions() },
             setLaunchAtLogin: { on in
@@ -37,7 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             },
             launchesAtLogin: { SMAppService.mainApp.status == .enabled },
             bendsScreen: { ScreenBehind.isAllowed },
-            allowBending: { [weak self] in self?.allowBending() })))
+            allowBending: { [weak self] in self?.allowBending() },
+            room: { [weak self] in ((self?.statusItem.button?.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800) - 24 })))
         dropdown.sizingOptions = .preferredContentSize
         popover.contentViewController = dropdown
 
@@ -120,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
         corner.orderOut(nil)
+        if NSColorPanel.sharedColorPanelExists { NSColorPanel.shared.close() }
         theVoid.endPlacing()
     }
 
