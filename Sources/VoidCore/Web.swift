@@ -27,6 +27,9 @@ struct Web: Sendable {
         let width: Int
         let height: Int
         var area: Int { width * height }
+        /// A drawing has no size of its own and is always the original, so it counts as larger than anything.
+        static let vector = ImageInfo(width: 100_000, height: 100_000)
+        var isVector: Bool { width == Self.vector.width }
     }
 
     /// Opens an address. The body is only read when it is a web page, so pointing this at a large file is cheap.
@@ -72,8 +75,7 @@ struct Web: Sendable {
             let (data, response) = try await session.data(for: request)
             try Self.check(response)
             let mime = response.mimeType?.lowercased() ?? ""
-            // Vector images have no pixel size and are always the original.
-            if mime.contains("svg") { return ImageInfo(width: 100_000, height: 100_000) }
+            if mime.contains("svg") { return .vector }
             if let info = Self.pixelSize(CGImageSourceCreateWithData(data as CFData, nil)) { return info }
             if mime.contains("html") { break }
             if (response as? HTTPURLResponse)?.statusCode == 200 { break }

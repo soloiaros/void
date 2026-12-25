@@ -100,7 +100,8 @@ struct Resolver: Sendable {
     }
 
     /// Measures every address the page offers, plus the likely full-size ones, and keeps the one with the most pixels.
-    private func largest(of offered: [OfferedImage], page: URL?, title: String?) async throws -> Resolution {
+    /// `photosOnly` passes over drawings and anything small, for pages that don't say which picture is the main one.
+    private func largest(of offered: [OfferedImage], page: URL?, title: String?, photosOnly: Bool = false) async throws -> Resolution {
         var candidates: [OfferedImage] = []
         func add(_ image: OfferedImage) {
             if !candidates.contains(where: { $0.url == image.url }) { candidates.append(image) }
@@ -128,6 +129,7 @@ struct Resolver: Sendable {
 
         var best: (index: Int, info: Web.ImageInfo)?
         for index in candidates.indices {
+            if photosOnly, case .success(let info) = results[index], info.isVector || min(info.width, info.height) < 150 { continue }
             if case .success(let info) = results[index], info.area > (best?.info.area ?? 0) { best = (index, info) }
         }
         guard let best else {
@@ -140,7 +142,7 @@ struct Resolver: Sendable {
             // A better guess that was never really answered might exist, so the photo can't be called original.
             return index < best.index && ((error as? DownloadFailure) == .busy || Web.isNetworkLoss(error))
         }
-        let vector = best.info.width == 100_000
+        let vector = best.info.isVector
         return Resolution(media: .image(candidates[best.index].url), type: .photo, isOriginal: !missedLarger, title: title, page: page,
                           width: vector ? nil : best.info.width, height: vector ? nil : best.info.height)
     }
@@ -245,7 +247,7 @@ struct Resolver: Sendable {
 
         guard let main = previews.first else {
             let widest = onPage.sorted { ($0.declaredWidth ?? 0) > ($1.declaredWidth ?? 0) }
-            return try await largest(of: Array(widest.prefix(8)), page: base, title: title)
+            return try await largest(of: Array(widest.prefix(8)), page: base, title: title, photosOnly: true)
         }
         let stem = Self.stem(main)
         let same = (onPage + linked).filter { Self.stem($0.url) == stem }

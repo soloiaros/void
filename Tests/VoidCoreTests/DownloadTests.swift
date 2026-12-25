@@ -177,6 +177,23 @@ func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1
         #expect(files.first?.contains("My Post") == true)
     }
 
+    /// Without a named main photo, the largest photo counts. Icons and logos don't.
+    @Test func iconsAreNotTheMainPhoto() async throws {
+        let site = try await TestSite()
+        site["/icon.svg"] = .init(type: "image/svg+xml", body: Data("<svg xmlns='http://www.w3.org/2000/svg'/>".utf8))
+        site["/logo.png"] = .init(type: "image/png", body: picture(600, 60))
+        site["/pic.png"] = .init(type: "image/png", body: picture(400, 300))
+        site["/post"] = .init(body: Data(#"<title>Post</title><img src="/icon.svg"><img src="/logo.png"><img src="/pic.png">"#.utf8))
+        site["/empty"] = .init(body: Data(#"<title>Nothing</title><img src="/icon.svg"><img src="/logo.png">"#.utf8))
+        let photo = try await run(DropPayload(link: site.base.appending(path: "post")))
+        #expect(photo.status == .done && photo.width == 400)
+        let none = try await run(DropPayload(link: site.base.appending(path: "empty")))
+        #expect(none.status == .failed && none.failureKind == .noMedia)
+        // Dropping the drawing itself still saves it.
+        let drawing = try await run(DropPayload(images: [OfferedImage(url: site.base.appending(path: "icon.svg"))]))
+        #expect(drawing.status == .done && files.contains { $0.hasSuffix(".svg") })
+    }
+
     @Test func photosAreNamedAfterTheirPage() async throws {
         let site = try await TestSite()
         site["/p.png"] = .init(type: "image/png", body: picture(50, 50))
