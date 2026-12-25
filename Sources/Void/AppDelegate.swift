@@ -79,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
     // MARK: Dropdown
 
     @objc private func toggleDropdown() {
-        guard let button = statusItem.button else { return }
+        let anchor = self.anchor
         if popover.isShown { return popover.performClose(nil) }
         NSApp.activate()
         // Placed at its real size: a popover that grows after it opens slides off the top of the screen.
@@ -87,18 +87,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNU
             content.layoutSubtreeIfNeeded()
             popover.contentSize = content.fittingSize
         }
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
-        theVoid.beginPlacing(on: button.window?.screen)
+        theVoid.beginPlacing(on: anchor.window?.screen)
         // Clicks in other apps close the dropdown. Clicks on the void are ours, so dragging it keeps the dropdown open.
         outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated { self?.popover.performClose(nil) }
         }
     }
 
+    /// What the dropdown hangs from. A full menu bar, common next to a notch, leaves the icon out;
+    /// opening Void again then has to show the dropdown somewhere, so it hangs from the corner of the screen.
+    private var anchor: NSView {
+        if let button = statusItem.button, let window = button.window, window.frame.height > 0 { return button }
+        let area = NSScreen.main?.visibleFrame ?? .zero
+        corner.setFrame(NSRect(x: area.maxX - 60, y: area.maxY - 1, width: 40, height: 1), display: false)
+        corner.orderFrontRegardless()
+        return corner.contentView!
+    }
+
+    private lazy var corner: NSWindow = {
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.backgroundColor = .clear
+        window.ignoresMouseEvents = true
+        window.level = .statusBar
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary]
+        return window
+    }()
+
     func popoverDidClose(_ notification: Notification) {
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
+        corner.orderOut(nil)
         theVoid.endPlacing()
     }
 
