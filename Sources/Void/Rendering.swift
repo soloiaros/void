@@ -34,6 +34,19 @@ enum Rendering {
         return write(context, to: file)
     }
 
+    /// The pictures for the .dmg window, made from the shader and settings of this very build.
+    static func install(into folder: URL) -> Bool {
+        let pictures = [("background.png", InstallArt.background(scale: 1, forFinder: true), 72.0),
+                        ("background@2x.png", InstallArt.background(scale: 2, forFinder: true), 144.0),
+                        ("void.png", InstallArt.folder(side: 1024), 144.0)]
+        return pictures.allSatisfy { name, image, dpi in
+            guard let image else { return false }
+            let picture = NSBitmapImageRep(cgImage: image)
+            picture.size = NSSize(width: Double(image.width) * 72 / dpi, height: Double(image.height) * 72 / dpi)
+            return (try? picture.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name))) != nil
+        }
+    }
+
     /// Plays the whole visit over a picture of a screen: opening, something coming near, falling in, progress, closing.
     static func preview(over picture: URL, into folder: URL, rate: Double = 30, scale: CGFloat = 2) -> Bool {
         guard let screen = NSImage(contentsOf: picture)?.cgImage(forProposedRect: nil, context: nil, hints: nil),

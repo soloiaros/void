@@ -1,7 +1,7 @@
 import AppKit
 import VoidCore
 
-// `Void --render-icon <file.png>` draws the app icon; the build script uses it.
+// `Void --render-icon <file.png>` draws the app icon and `Void --render-install <folder>` the .dmg window; the build scripts use them.
 // `Void --render-preview <screen.png> <folder>` and `Void --render-still <screen.png> <file.png> <x> <y> <shadow> <time> [<tweaks.json>]`
 // draw the void over a picture, for checking its look without opening a window. The JSON is what "Copy all" copies.
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -10,6 +10,7 @@ if let command = arguments.first, command.hasPrefix("--render-") {
     let isDone = MainActor.assumeIsolated {
         switch (command, files.count) {
         case ("--render-icon", 1): return Rendering.icon(to: files[0])
+        case ("--render-install", 1): return Rendering.install(into: files[0])
         case ("--render-preview", 2): return Rendering.preview(over: files[0], into: files[1])
         case ("--render-still", 6), ("--render-still", 7):
             let numbers = arguments[3..<7].compactMap(Float.init)
