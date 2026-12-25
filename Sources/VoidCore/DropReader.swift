@@ -18,6 +18,12 @@ public enum DropReader {
         return types.contains { media.contains($0.rawValue) }
     }
 
+    /// Whether an app is one of these browsers, or a website that one of them runs as an app of its own.
+    /// Chrome and its relatives name those "com.google.Chrome.app.…", Safari "com.apple.Safari.WebApp.…".
+    public static func isBrowser(_ id: String, among browsers: Set<String>) -> Bool {
+        browsers.contains(id) || browsers.contains { id.hasPrefix($0 + ".app.") || id.hasPrefix($0 + ".WebApp.") }
+    }
+
     /// `firstAddress` is the first address seen on the pasteboard as this drag began, if any.
     public static func read(_ pasteboard: NSPasteboard, firstAddress: String? = nil) -> DropPayload {
         var html = pasteboard.string(forType: .html)

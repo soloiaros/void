@@ -140,6 +140,15 @@ private func url(_ text: String) -> URL { URL(string: text)! }
         #expect(picture("https://notgoogle.example/imgres?imgurl=https%3A%2F%2Fa.example%2F1.jpg") == nil)
     }
 
+    @Test func websitesRunAsAppsCountAsTheirBrowser() {
+        let browsers: Set = ["com.google.Chrome", "com.apple.Safari"]
+        #expect(DropReader.isBrowser("com.google.Chrome", among: browsers))
+        #expect(DropReader.isBrowser("com.google.Chrome.app.abcdef", among: browsers))
+        #expect(DropReader.isBrowser("com.apple.Safari.WebApp.1B2C", among: browsers))
+        #expect(!DropReader.isBrowser("com.google.ChromeRemoteDesktop", among: browsers))
+        #expect(!DropReader.isBrowser("com.apple.finder", among: browsers))
+    }
+
     @Test func selectedTextIsNotMedia() {
         #expect(!DropReader.looksLikeMedia([.html, .string, .rtf]))
     }

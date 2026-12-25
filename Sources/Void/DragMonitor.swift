@@ -108,9 +108,9 @@ final class DragMonitor {
 
     private func isBrowser(_ app: NSRunningApplication?) -> Bool {
         guard let id = app?.bundleIdentifier else { return false }
-        if browsers.contains(id) { return true }
+        if DropReader.isBrowser(id, among: browsers) { return true }
         browsers = Self.installedBrowsers() // a browser may have been installed since launch
-        return browsers.contains(id)
+        return DropReader.isBrowser(id, among: browsers)
     }
 
     private static func installedBrowsers() -> Set<String> {
