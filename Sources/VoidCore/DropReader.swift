@@ -67,12 +67,6 @@ public enum DropReader {
             }
         }
 
-        if let link = payload.link, let result = SearchResult(link) {
-            payload.images.append(result.picture)
-            payload.page = result.page
-            payload.link = nil
-        }
-
         // A photo that isn't inside a link reports its own address as the link.
         if let link = payload.link, payload.images.contains(where: { $0.url == link }) { payload.link = nil }
 

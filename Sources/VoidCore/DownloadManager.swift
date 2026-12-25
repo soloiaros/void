@@ -95,6 +95,12 @@ public final class DownloadManager: ObservableObject {
 
     @discardableResult
     public func add(_ payload: DropPayload) -> UUID {
+        var payload = payload
+        if let link = payload.link, let result = SearchResult(link) {
+            payload.images.append(result.picture)
+            payload.page = result.page
+            payload.link = nil
+        }
         let record = DownloadRecord(payload: payload)
         records.insert(record, at: 0)
         waiting.append(record.id)

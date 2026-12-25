@@ -155,6 +155,9 @@ func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1
         let found = try await run(search("full.png"))
         #expect(found.status == .done && found.width == 900 && found.isOriginal)
         #expect(found.payload.page?.path() == "/about")
+        // The link alone leads there too.
+        let link = try await run(DropPayload(link: search("full.png").link))
+        #expect(link.status == .done && link.width == 900 && link.isOriginal)
         // When the site won't hand it over, the preview is still better than nothing, and is marked.
         let fallback = try await run(search("gone.png"))
         #expect(fallback.status == .done && fallback.width == 90 && !fallback.isOriginal)
