@@ -4,8 +4,9 @@ import simd
 /// What the void sounds like. Nothing is recorded: every sample is worked out from what the void is doing, by the same numbers
 /// that move the picture, so the two can't come apart. Knows nothing about audio hardware, so it can also be played into a file.
 ///
-/// While something is near there is a drone, a wind and a tone that keeps falling without ever arriving. What is let go sinks in
-/// pitch as it falls, like light does; at the horizon there is a moment of nothing at all, and then the weight of it lands.
+/// While something is near, the space around the void ripples: soft rings that spread and slow down, some of them running
+/// backwards. What is let go sinks in pitch as it falls, like light does, and drags a drone, a wind and an endlessly falling tone
+/// down with it; at the horizon there is a moment of nothing at all, and then the weight of it lands.
 public struct VoidVoice {
     /// What the void is doing right now.
     public struct State: Sendable, Equatable {
@@ -47,7 +48,9 @@ public struct VoidVoice {
     public mutating func play(_ cue: Cue, late: Float = 0) {
         cues[cue.rawValue] = max(late, 0)
         if cue == .swallow { horizon = max(wanted.horizon, 0.05) }
+        if cue == .swallow { isFalling = true }
         if cue == .open {
+            isFalling = false
             cues[Cue.leave.rawValue] = -1
             nearest = 0
         }
@@ -76,11 +79,14 @@ public struct VoidVoice {
     private var now = State()
     private var cues = SIMD8<Float>(repeating: -1) // seconds since each began, or -1
     private var horizon: Float = 0.8
+    private var isFalling = false
     private var nearest: Float = 0 // the closest anything has come since it opened
     private var untilControl = 0
 
     private var drone = Bank(), tones = Bank(), weight = Bank(), chimes = Bank()
     private var fallLeft = Bank(), fallRight = Bank()
+    private var ripplesLeft = Bank(), ripplesRight = Bank(), ripples = Ripples()
+    private var fallen: Float = 0  // 1 while something falls in, which is when the drone, the wind and the endless fall are heard
     private var descent: Float = 0 // of the endless fall, in turns through all its octaves
     private var clock: Float = 0
 
@@ -120,9 +126,14 @@ public struct VoidVoice {
         let beat = now.pulse * near
         nearest = max(nearest, near)
 
+        // All of this gathers once something is let go. Before that there are only ripples.
+        if cues[Cue.swallow.rawValue] < 0 { isFalling = false }
+        fallen = isFalling ? min(fallen + dt / 0.38, 1) : max(fallen - dt / 0.2, 0)
+        let deep = open * fallen * fallen * (3 - 2 * fallen)
+
         // The drone: two fifths and an octave, a hair apart in each ear so that it slowly turns.
-        let body = open * (0.05 + 0.95 * pow(near, 1.4)) * (1 + 0.42 * beat)
-        let bright = open * (0.02 + 0.98 * pow(near, 2)) * (1 + 0.55 * beat)
+        let body = deep * (0.05 + 0.95 * pow(near, 1.4)) * (1 + 0.42 * beat)
+        let bright = deep * (0.02 + 0.98 * pow(near, 2)) * (1 + 0.55 * beat)
         let turn = 0.0016 * (1 + sin(clock * 0.9))
         drone.tune(SIMD8(1, 1.5, 3, 4, 1, 1.5, 3, 4) * (Self.root * exp2(-0.7 * sinking * sinking)) * SIMD8(lowHalf: SIMD4(repeating: 1 - turn), highHalf: SIMD4(repeating: 1 + turn)), rate)
         drone.aim(SIMD8(0.110 * body, 0.085 * body, 0.075 * bright, 0.050 * bright, 0.110 * body, 0.085 * body, 0.075 * bright, 0.050 * bright), Self.block)
@@ -131,7 +142,7 @@ public struct VoidVoice {
         // The wind picks up and climbs.
         let swirl = 1 + 0.22 * sin(clock * 1.7) + 0.13 * sin(clock * 4.1 + 1)
         let windPitch = (170 + 780 * pow(near, 1.6) + 500 * grip) * swirl * (1 + 0.16 * beat)
-        let wind = open * (0.010 + 0.055 * pow(near, 1.5) + 0.030 * grip) * (1 + 0.35 * beat)
+        let wind = deep * (0.010 + 0.055 * pow(near, 1.5) + 0.030 * grip) * (1 + 0.35 * beat)
 
         // Falls through seven octaves at once: each part fades in at the top and out at the bottom, so there is no end to it.
         descent -= dt * (0.05 + 0.13 * grip)
@@ -144,11 +155,17 @@ public struct VoidVoice {
             let bell = sin(.pi * places[index])
             bells[index] = bell * bell * bell
         }
-        let falling = open * 0.024 * pow(grip, 1.25) * (1 + 0.25 * beat)
+        let falling = deep * 0.024 * pow(grip, 1.25) * (1 + 0.25 * beat)
         fallLeft.tune(pitches * 0.9975, rate)
         fallRight.tune(pitches * 1.0025, rate)
         fallLeft.aim(bells * falling, Self.block)
         fallRight.aim(bells * falling, Self.block)
+
+        ripples.step(dt, near: near, level: min(open, 1) * (1 - fallen))
+        ripplesLeft.tune(ripples.pitch, rate)
+        ripplesRight.tune(ripples.pitch * 1.0015, rate)
+        ripplesLeft.aim(ripples.left, Self.block)
+        ripplesRight.aim(ripples.right, Self.block)
 
         var tone = SIMD8<Float>(repeating: 0), toneLevel = tone
         var heavy = SIMD8<Float>(repeating: 0), heavyLevel = heavy
@@ -233,9 +250,12 @@ public struct VoidVoice {
         outside.aim(gate < outside.value ? max(outside.value - dt / 0.006, gate) : gate, Self.block)
 
         func tan4(_ hertz: Float) -> Float { tan(.pi * min(max(hertz, 30), rate * 0.42) / rate) }
-        cut = SIMD4(tan4(windPitch * 0.94), tan4(windPitch * 1.06), tan4(rushPitch * 0.96), tan4(rushPitch * 1.04))
+        // Before anything falls, the same air is the film on the ripples: a breath that comes and goes with them.
+        let film = SIMD2(ripples.left.sum(), ripples.right.sum()) * 0.9, air0 = SIMD2<Float>(repeating: wind) + film
+        let airPitch = 760 + (windPitch - 760) * fallen
+        cut = SIMD4(tan4(airPitch * 0.94), tan4(airPitch * 1.06), tan4(rushPitch * 0.96), tan4(rushPitch * 1.04))
         narrow = SIMD4(0.75, 0.75, rushNarrow, rushNarrow)
-        air.aim(SIMD4(wind, wind, rush, rush), Self.block)
+        air.aim(SIMD4(air0.x, air0.y, rush, rush), Self.block)
 
         // Off to one side when the void is, though never all the way.
         let side = min(max(now.side, -1), 1) * 0.6
@@ -283,7 +303,11 @@ public struct VoidVoice {
         let impact = bend((weight.next().sum() + dust * 2.2 * dustLevel.next()) * 1.9)
         let bell = chimes.next().sum()
 
-        let far = room.next(SIMD2(dry.x * 0.34 + impact * 0.32 + bell * 0.75, dry.y * 0.34 + impact * 0.32 + bell * 0.75))
+        let ring = SIMD2(ripplesLeft.next().sum(), ripplesRight.next().sum()) * gate
+
+        let inside = SIMD2<Float>(repeating: impact * 0.32 + bell * 0.75)
+        let far = room.next(dry * 0.34 + inside + ring * 0.9)
+        dry += ring
         let pan = sides.next()
         dry += impact * 0.56 + bell
         var out = dry * SIMD2(pan.x, pan.y) + far * (0.25 + 0.75 * gate)
@@ -352,6 +376,100 @@ public struct VoidVoice {
             let wave: SIMD8<Float> = 8 * t - 16 * (t * simd_abs(t))
             let round: SIMD8<Float> = wave * simd_abs(wave) - wave
             return (wave + 0.225 * round) * level
+        }
+    }
+
+    /// Rings spreading over something thick, four at a time. Each is a soft tone that comes in waves: quick ones at first, then slower
+    /// and slower. Every third or so runs the other way in time and closes in on itself. How near something is makes them come
+    /// more often and bend further, but never higher or much louder, or it would sound like an engine.
+    private struct Ripples {
+        private struct Ring {
+            var age: Float = 0, length: Float = 0
+            var pitch: Float = 200, bend: Float = 0, speed: Float = 1
+            var wave: Float = 0     // which wave it is at, in turns
+            var side: Float = 0     // how far one ear is ahead of the other, in turns
+            var isBackwards = false
+        }
+
+        /// Two tones for each ring: the ring, and a fainter one above that it catches the light with.
+        private(set) var pitch = SIMD8<Float>(repeating: 200)
+        private(set) var left = SIMD8<Float>(repeating: 0), right = SIMD8<Float>(repeating: 0)
+        private var rings = (Ring(), Ring(), Ring(), Ring())
+        private var next = 0, last = 0
+        private var wait: Float = 0.04
+        private var seed: UInt32 = 0x2545_F491
+
+        /// Close together and in no key, so that it never turns into a tune.
+        private static let pitches: [Float] = [174, 197, 218, 247, 262, 294, 331, 349]
+
+        mutating func step(_ dt: Float, near: Float, level: Float) {
+            let isNear = near > 0.12 && level > 0.01
+            wait -= dt
+            if isNear, wait <= 0 {
+                start(near)
+                wait = (0.62 - 0.30 * near) * (0.65 + 0.75 * chance())
+            } else if !isNear {
+                wait = min(max(wait, 0), 0.04)
+            }
+            let loud = 0.027 * level * near.squareRoot() * min(near / 0.3, 1)
+            rings.0 = played(rings.0, 0, dt, loud)
+            rings.1 = played(rings.1, 1, dt, loud)
+            rings.2 = played(rings.2, 2, dt, loud)
+            rings.3 = played(rings.3, 3, dt, loud)
+        }
+
+        private mutating func start(_ near: Float) {
+            var ring = Ring()
+            ring.length = 1.0 + 0.55 * chance()
+            var note = Int(chance() * 7.99)
+            if note == last { note = (note + 3) % 8 }
+            last = note
+            ring.pitch = Self.pitches[note] * (0.985 + 0.03 * chance())
+            ring.bend = (0.014 + 0.030 * near) * (0.6 + 0.8 * chance())
+            ring.speed = 0.85 + 0.35 * near + 0.2 * chance()
+            ring.side = chance() < 0.5 ? 0.22 : -0.22
+            ring.isBackwards = chance() < 0.36
+            switch next {
+            case 0: rings.0 = ring
+            case 1: rings.1 = ring
+            case 2: rings.2 = ring
+            default: rings.3 = ring
+            }
+            next = (next + 1) % 4
+        }
+
+        private mutating func played(_ old: Ring, _ index: Int, _ dt: Float, _ loud: Float) -> Ring {
+            var ring = old
+            guard ring.age < ring.length else {
+                left[index] = 0; right[index] = 0; left[index + 4] = 0; right[index + 4] = 0
+                return ring
+            }
+            ring.age += dt
+            let way = min(ring.age / ring.length, 1), time = ring.isBackwards ? 1 - way : way
+            ring.wave += dt * ring.speed * (4 + 8 * exp(-time * 4))
+            let rise = min(time / 0.10, 1), swell = rise * rise * (3 - 2 * rise) * (1 - time) * (1 - time)
+            // Waves with soft crests and still troughs between them.
+            func crest(_ turn: Float) -> Float {
+                let height = 0.5 + 0.5 * cos(2 * .pi * turn)
+                return 0.10 + 0.90 * height * height.squareRoot()
+            }
+            let nearer = crest(ring.wave + ring.side / 2), farther = crest(ring.wave - ring.side / 2)
+            // The surface leans with every wave, and sags as it calms down.
+            let lean = 1 + ring.bend * sin(2 * .pi * ring.wave) * (1 - 0.6 * time)
+            pitch[index] = ring.pitch * lean * exp2(-0.09 * time)
+            pitch[index + 4] = pitch[index] * 2.43
+            left[index] = loud * swell * nearer
+            right[index] = loud * swell * farther
+            left[index + 4] = left[index] * 0.16 * swell * nearer
+            right[index + 4] = right[index] * 0.16 * swell * farther
+            return ring
+        }
+
+        private mutating func chance() -> Float {
+            seed ^= seed << 13
+            seed ^= seed >> 17
+            seed ^= seed << 5
+            return Float(seed >> 8) / 16_777_216
         }
     }
 

@@ -47,15 +47,29 @@ struct VoiceTests {
         #expect(player.voice.isSilent, "or the audio hardware would never rest")
     }
 
-    @Test("It gets louder the nearer something is, and stays calm about what is far away")
-    func excitement() {
+    @Test("The nearer something is, the more it ripples, and far away there is nothing")
+    func ripples() {
         var player = Player()
-        player.run(1, open: 1)
-        player.run(1, open: 1, closeness: 0.5)
-        player.run(1, open: 1, closeness: 1)
-        let far = player.loudness(0.5, 1), half = player.loudness(1.5, 2), near = player.loudness(2.5, 3)
-        #expect(far < half && half < near)
-        #expect(far < near / 8)
+        player.run(1.5, open: 1)
+        player.run(2.5, open: 1, closeness: 0.4)
+        player.run(2.5, open: 1, closeness: 1)
+        let far = player.loudness(0.5, 1.5), half = player.loudness(2, 4), near = player.loudness(4.5, 6.5)
+        #expect(far < near / 20)
+        #expect(half < near)
+        // It comes in waves instead of humming along: the level keeps rising and falling.
+        let steps = stride(from: 4.5, to: 6.4, by: 0.02).map { player.loudness($0, $0 + 0.02) }
+        let middle = steps.reduce(0, +) / Float(steps.count)
+        let depth = (steps.reduce(0) { $0 + ($1 - middle) * ($1 - middle) } / Float(steps.count)).squareRoot() / middle
+        #expect(depth > 0.35)
+    }
+
+    @Test("Holding something over it is a small sound next to dropping it")
+    func holdingIsQuiet() {
+        var player = Player()
+        player.run(2.5, open: 1, closeness: 1)
+        player.voice.play(.swallow)
+        player.run(1.2, open: 1, closeness: 1)
+        #expect(player.loudness(0.5, 2.5) < player.loudness(3.36, 3.5) / 8)
     }
 
     @Test("Nothing gets out at the horizon, and then it lands harder than anything before")
@@ -65,7 +79,7 @@ struct VoiceTests {
         player.voice.play(.swallow)
         player.run(1.6, open: 1, closeness: 1)
         let horizon = 0.5 + 0.8
-        let held = player.loudness(0.2, 0.5), nothing = player.loudness(horizon + 0.015, horizon + 0.05), landing = player.loudness(horizon + 0.06, horizon + 0.2)
+        let held = player.loudness(horizon - 0.15, horizon - 0.02), nothing = player.loudness(horizon + 0.015, horizon + 0.05), landing = player.loudness(horizon + 0.06, horizon + 0.2)
         #expect(nothing < held / 3)
         #expect(landing > held * 2)
         #expect(player.peak < 0.92)
