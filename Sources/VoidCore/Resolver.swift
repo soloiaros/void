@@ -247,7 +247,7 @@ struct Resolver: Sendable {
 
         guard let main = previews.first else {
             let widest = onPage.sorted { ($0.declaredWidth ?? 0) > ($1.declaredWidth ?? 0) }
-            return try await largest(of: Array(widest.prefix(8)), page: base, title: title, photosOnly: true)
+            return try await largest(of: Array(widest.prefix(8) + linked.prefix(3)), page: base, title: title, photosOnly: true)
         }
         let stem = Self.stem(main)
         let same = (onPage + linked).filter { Self.stem($0.url) == stem }

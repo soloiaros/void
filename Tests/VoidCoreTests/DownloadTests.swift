@@ -187,6 +187,11 @@ func picture(_ width: Int, _ height: Int, _ type: UTType = .png, frames: Int = 1
         site["/empty"] = .init(body: Data(#"<title>Nothing</title><img src="/icon.svg"><img src="/logo.png">"#.utf8))
         let photo = try await run(DropPayload(link: site.base.appending(path: "post")))
         #expect(photo.status == .done && photo.width == 400)
+        // A photo that opens a larger one stands for that one.
+        site["/big.png"] = .init(type: "image/png", body: picture(1200, 900))
+        site["/day"] = .init(body: Data(#"<title>Day</title><a href="/big.png"><img src="/pic.png"></a>"#.utf8))
+        let day = try await run(DropPayload(link: site.base.appending(path: "day")))
+        #expect(day.width == 1200)
         let none = try await run(DropPayload(link: site.base.appending(path: "empty")))
         #expect(none.status == .failed && none.failureKind == .noMedia)
         // Dropping the drawing itself still saves it.
